@@ -24,7 +24,7 @@ time_new = current_time.strftime("%d-%m-%Y %I:%M %p")
 apiurl = "https://api.classplusapp.com"
 s = cloudscraper.create_scraper() 
 
-@app.on_message(filters.command(["cp"]))
+@app.on_message(filters.command(["cp", "classplus"]))
 async def classplus_txt(app, message):
     # Step 1: Ask for details
     details = await app.ask(message.chat.id, 

@@ -122,7 +122,36 @@ def install_safe_log_channel_guard() -> None:
                     cid = args[0] if args else kwargs.get("chat_id")
                     if cid in (0, "0", None, ""):
                         return None
-                    return await fn(self, *args, **kwargs)
+                    try:
+                        return await fn(self, *args, **kwargs)
+                    except Exception as exc:
+                        err_txt = str(exc).upper()
+                        if any(
+                            code in err_txt
+                            for code in (
+                                "CHANNEL_INVALID",
+                                "PEER_ID_INVALID",
+                                "CHANNEL_PRIVATE",
+                                "CHAT_WRITE_FORBIDDEN",
+                                "USER_BANNED_IN_CHANNEL",
+                            )
+                        ):
+                            try:
+                                import config as _cfg
+                                log_ids = {
+                                    getattr(_cfg, k, 0)
+                                    for k in ("PREMIUM_LOGS", "CHANNEL_ID", "CHANNEL_ID2", "LOG_GROUP")
+                                }
+                                log_ids.discard(0)
+                                if cid in log_ids or str(cid) in {str(x) for x in log_ids}:
+                                    import logging as _logging
+                                    _logging.getLogger("Extractor.compat").warning(
+                                        "Skipping unreachable log channel %s: %s", cid, exc
+                                    )
+                                    return None
+                            except Exception:
+                                pass
+                        raise
 
                 _wrapped._safe_chat_wrapped = True
                 return _wrapped

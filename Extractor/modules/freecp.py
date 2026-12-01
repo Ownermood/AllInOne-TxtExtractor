@@ -257,8 +257,8 @@ async def get_cpwp_course_content(session: aiohttp.ClientSession, headers: Dict[
 
     
 async def process_cpwp(bot: Client, m: Message, user_id: int):
-    # Add channel ID at the top
-    CHANNEL_ID = -1002601604234
+    # Use configured optional log channel (0 disables it)
+    CHANNEL_ID = config.CHANNEL_ID
     
     headers = {
         'accept-encoding': 'gzip',
@@ -445,50 +445,19 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                                                                  f"❄️ **Dᴀᴛᴇ** : {time_new}")
                                                         
                                                         try:
-                                                            with open(batch_filename, 'rb') as f:
-                                                                # Send to user
-                                                                if thumb_path and os.path.exists(thumb_path):
-                                                                    await m.reply_document(
-                                                                        document=f, 
-                                                                        caption=caption,
-                                                                        thumb=thumb_path
-                                                                    )
-                                                                    # Send to channel directly
+                                                            send_kwargs = {"document": batch_filename, "caption": caption}
+                                                            if thumb_path and os.path.exists(thumb_path):
+                                                                send_kwargs["thumb"] = thumb_path
+                                                            await m.reply_document(**send_kwargs)
+
+                                                            for log_cid in (CHANNEL_ID, PREMIUM_LOGS):
+                                                                if log_cid:
                                                                     try:
-                                                                        await app.send_document(
-                                                                            chat_id=CHANNEL_ID,
-                                                                            document=f,
-                                                                            caption=caption,
-                                                                            thumb=thumb_path
-                                                                        )
+                                                                        await app.send_document(chat_id=log_cid, **send_kwargs)
                                                                     except Exception as ce:
-                                                                        print(f"Error sending to channel: {ce}")
-                                                                    
-                                                                    # Send to premium logs
-                                                                    await app.send_document(
-                                                                        chat_id=PREMIUM_LOGS,
-                                                                        document=f,
-                                                                        caption=caption,
-                                                                        thumb=thumb_path
-                                                                    )
-                                                                else:
-                                                                    # Send without thumbnail if download failed
-                                                                    await m.reply_document(
-                                                                        document=f, 
-                                                                        caption=caption
-                                                                    )
-                                                                    await app.send_document(
-                                                                        chat_id=CHANNEL_ID,
-                                                                        document=f,
-                                                                        caption=caption
-                                                                    )
-                                                                    await app.send_document(
-                                                                        chat_id=PREMIUM_LOGS,
-                                                                        document=f,
-                                                                        caption=caption
-                                                                    )
+                                                                        logging.warning(f"Skipping log channel {log_cid}: {ce}")
                                                         except Exception as e:
-                                                            print(f"Error sending document: {e}")
+                                                            logging.exception(f"Error sending document for {selected_batch_name}: {e}")
                                                             await m.reply_text(f"**Error sending file for batch {selected_batch_name}: {str(e)}**")
                                                         finally:
                                                             try:
