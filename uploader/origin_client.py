@@ -25,6 +25,12 @@ DEFAULT_QUALITY: str = os.getenv("DEFAULT_QUALITY", "480p").strip() or "480p"
 DEFAULT_COURSE_ID: str = os.getenv("ORIGIN_COURSE_ID", "69479521f7af6805fa241228").strip()
 DOWNLOAD_WORKERS: int = max(8, int(os.getenv("DOWNLOAD_WORKERS", "48") or "48"))
 CATALOG_WORKERS: int = max(8, int(os.getenv("CATALOG_WORKERS", "24") or "24"))
+USER_AGENT: str = (
+    os.getenv(
+        "ORIGIN_USER_AGENT",
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+    ).strip()
+)
 
 
 def is_valid_image(path: Optional[str]) -> bool:
