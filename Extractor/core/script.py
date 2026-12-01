@@ -1,145 +1,181 @@
-"""Modern, clean UI templates and A-to-Z command guides for AllInOne-TxtExtractor."""
+"""Modern, fast, well-organized UI templates for AllInOne-TxtExtractor."""
 
 import config
 from config import ADMIN_BOT_USERNAME  # noqa: F401
 
 IMG = [
     "https://graph.org/file/d81baf8451cf1627ae3f6-c819d31887f32db07d.jpg",
-    "https://graph.org/file/b29c2581eab59309d72cf-86cea750f2e54d6798.jpg",
-    "https://graph.org/file/37eae141246f30803c113-f2a0774fc851ca0562.jpg",
-    "https://graph.org/file/4afaa8ad4b2f757bdf9d7-47d5f883ea944a498d.jpg",
-    "https://graph.org/file/153308ce2d6f968e25965-d310556f3d191bcc62.jpg",
 ]
 
 START_TXT = """
-✨ **Welcome, {}!**
+✨ **All-in-One TXT Extractor & DRM Uploader**
+━━━━━━━━━━━━━━━━━━━━━━━
+👋 Welcome, **{}**
+🛡️ Role: **{}**
 
-🤖 **All-in-One TXT Extractor & DRM Uploader Bot**
+<blockquote>Extract course `.txt` files from 25+ apps, decrypt & upload videos/PDFs directly from `.txt`, convert batches to HTML/YouTube/TXT, or forward channel posts — all with one tap.</blockquote>
 
-<blockquote>Everything in one place — extract course `.txt` lists from 25+ coaching apps, decrypt & upload videos/PDFs directly from `.txt`, convert batches to HTML/YouTube/TXT, or forward channel posts safely.</blockquote>
-
-👇 **Choose a module from the dashboard below:**
+👇 **Select a section below:**
 """
 
-MODES_TXT = """
+EXTRACTORS_HUB_TXT = """
 📥 **TXT EXTRACTORS HUB**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Choose a category below to extract `.txt` batch links with one tap:</blockquote>
 
-<blockquote>Choose between <b>Login Mode</b> (25+ coaching platforms) or <b>Without-Login Mode</b> (PW, AppX, Classplus).</blockquote>
+• **🔥 Popular Apps** — AppX, PW, Classplus, CW, Adda, StudyIQ, KD, Utkarsh, Khan, Exampur
+• **📚 Coaching Apps** — RWA / LastExam / Mission (`/txt`), RG Vikramjeet, E1, Vidya, Ocean, Winners, Mgconcept, Samyak, CPD
+• **🔓 Without Login** — PW Free, AppX Free, Classplus Free
+• **📓 AppX A–Z** — Browse 1000+ AppX coaching institutes alphabetically
 """
 
-CUSTOM_TXT = """
-🔏 **WITHOUT-LOGIN EXTRACTORS**
-
-<blockquote>Extract batches without login credentials (Admin / Premium access).</blockquote>
+POPULAR_APPS_TXT = """
+🔥 **POPULAR EXTRACTORS (PAGE 1)**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Tap any platform below to start extracting immediately:</blockquote>
 """
 
-MANUAL_TXT = """
-🔑 **LOGIN EXTRACTORS — PAGE 1 (POPULAR APPS)**
-
-<blockquote>Tap any platform below to start extraction, or tap <b>More Apps (Page 2)</b> for additional coaching platforms.</blockquote>
+COACHING_APPS_TXT = """
+📚 **COACHING EXTRACTORS (PAGE 2)**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Patched coaching extractors with safe credential parsing, fixed URLs, AES decryption & summary stats:</blockquote>
 """
 
-MORE_APPS_TXT = """
-📚 **MORE COACHING EXTRACTORS — PAGE 2**
+WITHOUT_LOGIN_TXT = """
+🔓 **WITHOUT-LOGIN EXTRACTORS**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Extract batches without login credentials (Admin / Premium access):</blockquote>
+"""
 
-<blockquote>Patched coaching extractors with safe credential parsing, fixed URL queries, AES decryption & summary stats.</blockquote>
+APPX_VERSION_TXT = """
+🔮 **APPX EXTRACTOR VERSIONS**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Pick the AppX engine version or browse the A–Z AppX institute list:</blockquote>
+
+• **v4 (Recommended)** — Latest AppX multi-mode extractor
+• **v3 / v2 / v1** — Legacy API compatibility engines
+• **AppX OTP** — Login directly using phone OTP
 """
 
 UPLOADER_MENU_TXT = """
-🎬 **TXT-TO-VIDEO / PDF DRM UPLOADER**
+🎬 **TXT UPLOADER & DRM ENGINE**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Send any <b>.txt file</b> or <b>direct video/PDF URL</b> in this chat to auto-download & upload with DRM decryption, custom thumbnail, watermark & auto-topic sorting.</blockquote>
 
-<blockquote>Send any <b>.txt batch file</b> or a <b>direct video/PDF URL</b> right here in private chat to automatically download & upload with quality selection, DRM decryption, thumbnail, watermark & auto-topic sorting!</blockquote>
-
-• Use **⚙️ Uploader Settings** to configure quality (`144p`–`1080p`), caption style, thumbnail, watermark & platform tokens.
-• Use `/stop` anytime to cancel an active upload or `/clean` to free temp storage.
+👇 **Quick Controls:**
 """
 
 CONVERTERS_MENU_TXT = """
 🧰 **CONVERTERS & YOUTUBE SUITE**
-
-<blockquote>Convert batches to interactive HTML players, build `.txt` files from text or YouTube playlists, download YouTube audio, and manage cookies.</blockquote>
-
-Tap a tool below to launch it immediately:
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Convert `.txt` batches into interactive HTML players, create `.txt` from plain text or YouTube playlists, or download YouTube MP3 audio:</blockquote>
 """
 
 TOOLS_MENU_TXT = """
-📨 **FORWARDER, BROADCAST & UTILITIES**
+📨 **FORWARDER & USER TOOLS**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Copy message ranges safely between channels, check your ID/subscription, or view live system status:</blockquote>
+"""
 
-<blockquote>Safely copy message ranges between channels, broadcast announcements to bot users, check your ID/plan, or monitor system stats.</blockquote>
+ADMIN_MENU_TXT = """
+👑 **ADMIN CONTROL PANEL**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Manage bot users, view stats, inspect logs, clean temporary media, or restart the bot:</blockquote>
+"""
+
+BROADCAST_GUIDE_TXT = """
+📢 **BROADCAST COMMANDS (ADMIN)**
+━━━━━━━━━━━━━━━━━━━━━━━
+Reply to any post/message with one of these commands:
+
+• `/broadcast` — Copy message to all bot users
+• `/bforward` — Forward message to all bot users
+• `/announce` — Announcement forward to all users
+• `/broadusers` — List uploader DB users
+"""
+
+USER_MGMT_GUIDE_TXT = """
+👥 **USER & PLAN MANAGEMENT (ADMIN)**
+━━━━━━━━━━━━━━━━━━━━━━━
+• `/add <user_id> <days>` — Grant uploader access
+• `/remove <user_id>` — Revoke uploader access
+• `/users` — List uploader authorized users
+• `/add_premium <user_id> <time>` — Add extractor premium (e.g. `30 day`)
+• `/remove_premium <user_id>` — Remove extractor premium
+• `/premium_users` — List extractor premium users
 """
 
 HELP_TXT = """
 📖 **COMPLETE A–Z COMMANDS DIRECTORY**
+━━━━━━━━━━━━━━━━━━━━━━━
 
 **A–C**
 • `/adda` — Adda247 Extractor
-• `/add` / `/add_premium` — Add authorized/premium user (Admin)
-• `/announce` — Forward announcement to all users (Admin)
+• `/add` / `/add_premium` — Add user/premium (Admin)
+• `/announce` — Announce to all users (Admin)
 • `/apiv1` / `/appx` / `/appxm` — AppX v1–v4 Extractors
-• `/appxotp` — AppX OTP Login Extractor
-• `/bforward` / `/broadcast` — Broadcast to bot users (Admin)
-• `/broadusers` — List uploader broadcast users (Admin)
-• `/chk_premium` — Check premium status
-• `/clean` — Delete temporary downloaded media (Admin)
-• `/cookies` / `/getcookies` — Set / fetch YouTube cookies
-• `/cp` / `/cpd` — Classplus & Classplus Direct Extractors
+• `/appxotp` — AppX OTP Extractor
+• `/bforward` / `/broadcast` — Broadcast tools (Admin)
+• `/clean` — Clean temp files (Admin)
+• `/cookies` / `/getcookies` — YouTube cookies
+• `/cp` / `/cpd` — Classplus & Direct Extractors
 • `/cw` — Careerwill Extractor
 
 **E–M**
 • `/e1` — E1 Coaching Extractor
-• `/eval` / `/sh` — Owner shell/eval tools
+• `/eval` / `/sh` — Owner shell/eval
 • `/exampur` — Exampur Extractor
 • `/forward` / `/cforward` — Safe Channel Range Forwarder
 • `/getapi` — Search AppX API hosts
-• `/help` — Show this A–Z command guide
-• `/id` / `/info` — Show your Telegram ID & role
+• `/help` — Show this A–Z list
+• `/id` / `/info` — Your Telegram ID & account info
 • `/iq` — StudyIQ Extractor
-• `/kd` — KD Campus / KD Live Extractor
+• `/kd` — KD Campus / KD Live
 • `/khan` — Khan GS Extractor
-• `/log` / `/logs` — Download bot log file (Admin)
+• `/log` / `/logs` — Download bot logs (Admin)
 • `/mgconcept` — Mgconcept Extractor
 • `/my` — MyPathshala Extractor
-• `/myplan` / `/plan` — View active subscription
+• `/myplan` / `/plan` — Your active plan
 
 **O–S**
 • `/ocean` — Ocean Gurukul Extractor
-• `/origin` / `/ologin` / `/odebug` — Origin / Graphy Extractor
-• `/ping` / `/status` — System CPU, RAM, Disk & Uptime
-• `/premium_users` / `/users` — List authorized users (Admin)
+• `/origin` / `/ologin` / `/odebug` — Origin / Graphy
+• `/ping` / `/status` — System CPU, RAM, Disk, Uptime
+• `/premium_users` / `/users` — Authorized users (Admin)
 • `/pw` — Physics Wallah Extractor
-• `/remove` / `/remove_premium` — Revoke user access (Admin)
-• `/reset` / `/restart` — Restart bot process (Admin)
+• `/remove` / `/remove_premium` — Remove access (Admin)
+• `/reset` / `/restart` — Restart bot (Admin)
 • `/rgvikramjeet` — RG Vikramjeet Extractor
 • `/samyak` — Samyak IAS Extractor
-• `/settings` — Interactive Uploader Settings Panel
-• `/start` — Open Main A–Z Dashboard
-• `/stats` — Bot user & premium statistics
-• `/stop` — Cancel active download/upload
+• `/settings` — Uploader Settings UI
+• `/start` — Open Main Dashboard
+• `/stats` — Bot statistics
+• `/stop` — Stop active upload
 
 **T–Y**
-• `/t2h` — Convert `.txt` batch to interactive HTML player
-• `/t2t` — Convert pasted text into `.txt` file
-• `/txt` — Patched RWA / Last Exam / Mission Extractor (Safe AES + Summary)
-• `/upload` — Uploader quick guide (or send any `.txt` file directly!)
+• `/t2h` — TXT → Interactive HTML Player
+• `/t2t` — Text → `.txt` File
+• `/txt` — Patched RWA / LastExam / Mission Extractor
+• `/upload` — Uploader guide (or send `.txt` directly)
 • `/utk` / `/utkarsh` — Utkarsh Extractor
 • `/vidya` — Vidya Bihar Extractor
 • `/winners` — The Winners Institute Extractor
-• `/y2t` — Extract YouTube playlist/channel to `.txt`
-• `/ytm` — Download YouTube audio as `.mp3`
+• `/y2t` — YouTube → `.txt`
+• `/ytm` — YouTube → `.mp3`
 """
 
 FORCE_MSG = """
-**Hey** {}
-
-Please join the updates channel first, then send `/start` again.
+🔒 **Channel Membership Required**
+━━━━━━━━━━━━━━━━━━━━━━━
+Hey **{}**, please join the updates channel first and then tap `/start` again.
 """
 
-PLANS_TXT = """
-💳 **PREMIUM PLANS**
-
-Contact the bot owner for premium access and plan activation.
-"""
-
+# Backward-compatible aliases
+MODES_TXT = EXTRACTORS_HUB_TXT
+CUSTOM_TXT = WITHOUT_LOGIN_TXT
+MANUAL_TXT = POPULAR_APPS_TXT
+MORE_APPS_TXT = COACHING_APPS_TXT
+PLANS_TXT = "💳 **PREMIUM PLANS**\n━━━━━━━━━━━━━━━━━━━━━━━\nContact the bot owner for premium access."
 FREE_TXT = "**FREE TRIAL** — Contact admin for trial access."
 BRONZE_TXT = "**BRONZE PLAN** — 7 Days"
 SILVER_TXT = "**SILVER PLAN** — 15 Days"

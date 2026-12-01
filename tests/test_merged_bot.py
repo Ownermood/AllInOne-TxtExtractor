@@ -192,6 +192,15 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertEqual(Easy_F.hrb(1024), "1.00KiB")
         self.assertTrue(callable(p_bar.progress_bar))
         self.assertIsNotNone(up_db_mod.db)
+        from Extractor.modules import start as start_mod
+
+        self.assertGreater(len(start_mod._APPX_LIST), 100)
+        kb, total_pages, count = start_mod._build_appx_page_kb("A", 0)
+        self.assertGreater(count, 0)
+        self.assertGreaterEqual(total_pages, 1)
+        self.assertIn("menu_uploader_", start_mod._MENU_ROUTES)
+        self.assertIn("menu_appx_", start_mod._MENU_ROUTES)
+
         self.assertIn("UPLOADER SETTINGS PANEL", uploader_hub.build_settings_text())
         self.assertIn("COMPLETE A–Z COMMANDS DIRECTORY", script.HELP_TXT)
         self.assertIn("/t2h", script.HELP_TXT)

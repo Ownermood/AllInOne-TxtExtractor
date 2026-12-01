@@ -11,11 +11,10 @@ from Extractor.core import script
 
 
 def _is_admin(m: Message) -> bool:
-    if not m.from_user:
-        return False
+    actor_id = m.chat.id if (not m.from_user or getattr(m.from_user, "is_bot", False)) else m.from_user.id
     if not config.AUTH_USERS and not config.OWNER_ID:
         return True
-    return m.from_user.id == config.OWNER_ID or m.from_user.id in config.AUTH_USERS
+    return actor_id == config.OWNER_ID or actor_id in config.AUTH_USERS or actor_id in config.ADMINS
 
 
 @app.on_message(filters.command(["help"]))

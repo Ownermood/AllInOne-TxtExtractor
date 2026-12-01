@@ -60,8 +60,9 @@ def _extract_forward_origin(msg: Message):
     & filters.command(["forward", "cforward"], prefixes=config.PREFIXES)
 )
 async def forward_range_handler(bot: Client, m: Message):
-    # Authorization check if AUTH_USERS / OWNER_ID configured
-    if config.AUTH_USERS and m.from_user and m.from_user.id not in config.AUTH_USERS:
+    # Authorization check if AUTH_USERS / OWNER_ID configured (supports both direct cmd & inline button click)
+    actor_id = m.chat.id if (not m.from_user or getattr(m.from_user, "is_bot", False)) else m.from_user.id
+    if config.AUTH_USERS and actor_id not in config.AUTH_USERS and actor_id != config.OWNER_ID:
         await m.reply_text("❌ You are not authorized to use `/forward`.")
         return
 
