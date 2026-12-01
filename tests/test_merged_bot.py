@@ -155,9 +155,13 @@ class TestStaticIntegrity(unittest.TestCase):
 
     def test_uploader_hub_and_local_db(self):
         from Extractor.core import compat, script  # noqa: F401
+        import Easy_F
+        import p_bar
         import db as up_db_mod
         from Extractor.modules import uploader_hub
 
+        self.assertEqual(Easy_F.hrb(1024), "1.00KiB")
+        self.assertTrue(callable(p_bar.progress_bar))
         self.assertIsNotNone(up_db_mod.db)
         self.assertIn("UPLOADER SETTINGS PANEL", uploader_hub.build_settings_text())
         self.assertIn("COMPLETE A–Z COMMANDS DIRECTORY", script.HELP_TXT)
