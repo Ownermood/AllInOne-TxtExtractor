@@ -77,77 +77,131 @@ async def fetch_appx_html_to_json(session, url, headers=None, data=None):
                     if json_end != -1:
                         return json.loads(json_str[:json_end])
                     else:
-                        logging.error("Could not find matching closing brace } . json string: ", json_str)
+                        logging.error("Could not find matching closing brace }. json string: %s", json_str[:200])
                         return None
                 except json.JSONDecodeError:
-                    logging.error("Could not parse JSON from the end. ", json_str)
+                    logging.error("Could not parse JSON from the end: %s", json_str[:200])
                     return None
             else:
-                logging.error("Could not find JSON at the end. Response content: ", text)
+                logging.error("Could not find JSON at the end. Response content: %s", text[:200])
                 return None
     except Exception as e:
-        logging.exception(f"An error occurred during the request: {e}")
+        logging.exception("An error occurred during the request: %s", e)
         return None
 
 
-async def fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_id, ytFlag, headers, folder_wise_course, user_id):
-    logging.info(f"User ID: {user_id} - Fetching video details for video ID: {video_id}")
+def _safe_appx_decrypt(enc: str) -> str:
+    if not enc:
+        return ""
     try:
-        res = await fetch_appx_html_to_json(session, f"{api}/get/fetchVideoDetailsById?course_id={selected_batch_id}&folder_wise_course={folder_wise_course}&ytflag={ytFlag}&video_id={video_id}", headers)
+        return appx_decrypt(enc)
+    except Exception:
+        return ""
 
-        output = []
-        if res:
-            data = res.get('data', [])
 
-            if data:
-                Title = data["Title"]
-                uhs_version = data["uhs_version"]
-                
-                res = await fetch_appx_html_to_json(session, f"{api}/get/get_mpd_drm_links?videoid={video_id}&folder_wise_course={folder_wise_course}", headers)
-                if res:
-                    drm_data = res.get('data', [])
-                    if drm_data and isinstance(drm_data, list) and len(drm_data) > 0:
-                        path = appx_decrypt(drm_data[0].get("path", "")) if drm_data and isinstance(drm_data, list) and drm_data and drm_data[0].get("path") else None
-                            
-                        if path:
-                            output.append(f"{Title}:{path}\n")
-                                
-                pdf_link = appx_decrypt(data.get("pdf_link", "")) if data.get("pdf_link", "") and appx_decrypt(data.get("pdf_link", "")).endswith(".pdf") else None
+def _decode_b64_key(raw: str) -> str:
+    if not raw:
+        return ""
+    try:
+        return b64decode(raw).decode("utf-8")
+    except Exception:
+        return raw
 
-                is_pdf_encrypted = data.get("is_pdf_encrypted", 0)
-                if pdf_link:
-                    if is_pdf_encrypted == 1 or is_pdf_encrypted == "1":
-                        key = appx_decrypt(data.get("pdf_encryption_key", "")) if data.get("pdf_encryption_key") else None
-                        if key:
-                            output.append(f"{Title}:{pdf_link}*{key}\n")
-                        else:
-                            output.append(f"{Title}:{pdf_link}\n")
-                    else:
-                        output.append(f"{Title}:{pdf_link}\n")
-                        
-                pdf_link2 = appx_decrypt(data.get("pdf_link2", "")) if data.get("pdf_link2", "") and appx_decrypt(data.get("pdf_link2", "")).endswith(".pdf") else None
-                    
-                is_pdf2_encrypted = data.get("is_pdf2_encrypted", 0)
-                if pdf_link2:
-                    if is_pdf2_encrypted == 1 or is_pdf2_encrypted == "1":
-                        key = appx_decrypt(data.get("pdf2_encryption_key", "")) if data.get("pdf2_encryption_key") else None
-                        if key:
-                            output.append(f"{Title}:{pdf_link2}*{key}\n")
-                        else:
-                            output.append(f"{Title}:{pdf_link2}\n")
-                    else:
-                        output.append(f"{Title}:{pdf_link2}\n")
 
+def _extract_appx_video_entries(data: dict, drm_data: list | None = None) -> list[str]:
+    """Extract real video/PDF entries from AppX fetchVideoDetailsById response data."""
+    if not isinstance(data, dict) or not data:
+        return []
+
+    output: list[str] = []
+    title = str(data.get("Title") or data.get("title") or "Untitled").replace(":", " ").replace("\n", " ").strip()
+    video_added = False
+
+    # 1. Direct download_link (standard AppX video URL)
+    dl = data.get("download_link") or ""
+    if dl:
+        dvl = _safe_appx_decrypt(dl)
+        if dvl.startswith(("http://", "https://")):
+            output.append(f"{title}:{dvl}\n")
+            video_added = True
+
+    # 2. Encrypted links array (path + optional key)
+    if not video_added:
+        for link in data.get("encrypted_links") or []:
+            if not isinstance(link, dict):
+                continue
+            path_enc = link.get("path") or ""
+            key_enc = link.get("key") or ""
+            dec_path = _safe_appx_decrypt(path_enc)
+            if dec_path.startswith(("http://", "https://")):
+                if key_enc:
+                    dec_key = _decode_b64_key(_safe_appx_decrypt(key_enc))
+                    output.append(f"{title}:{dec_path}*{dec_key}\n" if dec_key else f"{title}:{dec_path}\n")
+                else:
+                    output.append(f"{title}:{dec_path}\n")
+                video_added = True
+                break
+
+    # 3. MPD/DRM link fallback from get_mpd_drm_links
+    if not video_added and drm_data and isinstance(drm_data, list):
+        first = drm_data[0] if drm_data and isinstance(drm_data[0], dict) else {}
+        path = _safe_appx_decrypt(first.get("path", ""))
+        if path.startswith(("http://", "https://")):
+            output.append(f"{title}:{path}\n")
+
+    # 4. Attached PDFs (pdf_link & pdf_link2)
+    for link_field, enc_flag_field, key_field, label in (
+        ("pdf_link", "is_pdf_encrypted", "pdf_encryption_key", "PDF"),
+        ("pdf_link2", "is_pdf2_encrypted", "pdf2_encryption_key", "PDF2"),
+    ):
+        raw_pdf = data.get(link_field) or ""
+        pdf_url = _safe_appx_decrypt(raw_pdf)
+        if pdf_url and pdf_url.startswith(("http://", "https://")) and ".pdf" in pdf_url.lower():
+            is_enc = str(data.get(enc_flag_field, 0)) == "1"
+            key = _safe_appx_decrypt(data.get(key_field) or "") if is_enc else ""
+            if key:
+                output.append(f"{title} {label}:{pdf_url}*{key}\n")
             else:
-                output.append(f"Did Not Found Course_id : {selected_batch_id} Video_id : {video_id}\n")
-        else:
-            output.append(f"Did Not Found Course_id : {selected_batch_id} Video_id : {video_id}\n")
+                output.append(f"{title} {label}:{pdf_url}\n")
 
-        return output
+    return output
+
+
+async def fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_id, ytFlag, headers, folder_wise_course, user_id):
+    logging.info("User ID: %s - Fetching video details for video ID: %s", user_id, video_id)
+    try:
+        res = await fetch_appx_html_to_json(
+            session,
+            f"{api}/get/fetchVideoDetailsById?course_id={selected_batch_id}&folder_wise_course={folder_wise_course}&ytflag={ytFlag}&video_id={video_id}",
+            headers,
+        )
+
+        if res and isinstance(res, dict) and isinstance(res.get("data"), dict) and res["data"]:
+            data = res["data"]
+            drm_res = await fetch_appx_html_to_json(
+                session,
+                f"{api}/get/get_mpd_drm_links?videoid={video_id}&folder_wise_course={folder_wise_course}",
+                headers,
+            )
+            drm_data = drm_res.get("data", []) if isinstance(drm_res, dict) else []
+            entries = _extract_appx_video_entries(data, drm_data)
+            if entries:
+                return entries
+
+        status = res.get("status") if isinstance(res, dict) else "no-response"
+        msg = (res.get("message") or res.get("msg") or "") if isinstance(res, dict) else ""
+        logging.warning(
+            "freeappx locked/empty video details (course=%s, video=%s, status=%s, msg=%s)",
+            selected_batch_id,
+            video_id,
+            status,
+            msg,
+        )
+        return ["__LOCKED__\n"]
 
     except Exception as e:
-        return [
-            f"User ID: {user_id} - An error occurred while fetching details for Course_id : {selected_batch_id}, video ID {video_id}: {str(e)}\n"]
+        logging.error("freeappx error fetching video details (course=%s, video=%s): %s", selected_batch_id, video_id, e)
+        return ["__LOCKED__\n"]
 
 
 async def fetch_appx_folder_contents_v2(session, api, selected_batch_id, folder_id, headers, folder_wise_course, user_id):
@@ -220,64 +274,40 @@ async def fetch_appx_folder_contents_v2(session, api, selected_batch_id, folder_
 
 
 async def fetch_appx_video_id_details_v3(session, api, selected_batch_id, video_id, ytFlag, headers, user_id):
-    logging.info(f"User ID: {user_id} - Fetching video details V3 for video ID: {video_id}")
+    logging.info("User ID: %s - Fetching video details V3 for video ID: %s", user_id, video_id)
     try:
-        res = await fetch_appx_html_to_json(session, f"{api}/get/fetchVideoDetailsById?course_id={selected_batch_id}&folder_wise_course=0&ytflag={ytFlag}&video_id={video_id}", headers)
-        with open("logs.txt", "a") as log_file:
-            log_file.write(f"{res}\n")
+        res = await fetch_appx_html_to_json(
+            session,
+            f"{api}/get/fetchVideoDetailsById?course_id={selected_batch_id}&folder_wise_course=0&ytflag={ytFlag}&video_id={video_id}",
+            headers,
+        )
 
-        output = []
-        if res:
-            data = res.get('data', [])
+        if res and isinstance(res, dict) and isinstance(res.get("data"), dict) and res["data"]:
+            data = res["data"]
+            drm_res = await fetch_appx_html_to_json(
+                session,
+                f"{api}/get/get_mpd_drm_links?folder_wise_course=0&videoid={video_id}",
+                headers,
+            )
+            drm_data = drm_res.get("data", []) if isinstance(drm_res, dict) else []
+            entries = _extract_appx_video_entries(data, drm_data)
+            if entries:
+                return entries
 
-            if data:
-                Title = data["Title"]
-                uhs_version = data["uhs_version"]
-                
-                res = await fetch_appx_html_to_json(session, f"{api}/get/get_mpd_drm_links?folder_wise_course=0&videoid={video_id}", headers)
-                if res:
-                    drm_data = res.get('data', [])
-                    if drm_data and isinstance(drm_data, list) and len(drm_data) > 0:
-                        path = appx_decrypt(drm_data[0].get("path", "")) if drm_data and isinstance(drm_data, list) and drm_data and drm_data[0].get("path") else None
-                            
-                        if path:
-                            output.append(f"{Title}:{path}\n")
-                                
-                pdf_link = appx_decrypt(data.get("pdf_link", "")) if data.get("pdf_link", "") and appx_decrypt(data.get("pdf_link", "")).endswith(".pdf") else None
-
-                is_pdf_encrypted = data.get("is_pdf_encrypted", 0)
-                if pdf_link:
-                    if is_pdf_encrypted == 1 or is_pdf_encrypted == "1":
-                        key = appx_decrypt(data.get("pdf_encryption_key", "")) if data.get("pdf_encryption_key") else None
-                        if key:
-                            output.append(f"{Title}:{pdf_link}*{key}\n")
-                        else:
-                            output.append(f"{Title}:{pdf_link}\n")
-                    else:
-                        output.append(f"{Title}:{pdf_link}\n")
-                        
-                pdf_link2 = appx_decrypt(data.get("pdf_link2", "")) if data.get("pdf_link2", "") and appx_decrypt(data.get("pdf_link2", "")).endswith(".pdf") else None
-
-                is_pdf2_encrypted = data.get("is_pdf2_encrypted", 0)
-                if pdf_link2:
-                    if is_pdf2_encrypted == 1 or is_pdf2_encrypted == "1":
-                        key = appx_decrypt(data.get("pdf2_encryption_key", "")) if data.get("pdf2_encryption_key") else None
-                        if key:
-                            output.append(f"{Title}:{pdf_link2}*{key}\n")
-                        else:
-                            output.append(f"{Title}:{pdf_link2}\n")
-                    else:
-                        output.append(f"{Title}:{pdf_link2}\n")
-            else:
-                output.append(f"Did Not Found Course_id : {selected_batch_id} Video_id : {video_id}\n")
-        else:
-            output.append(f"Did Not Found Course_id : {selected_batch_id} Video_id : {video_id}\n")
-
-        return output
+        status = res.get("status") if isinstance(res, dict) else "no-response"
+        msg = (res.get("message") or res.get("msg") or "") if isinstance(res, dict) else ""
+        logging.warning(
+            "freeappx V3 locked/empty video details (course=%s, video=%s, status=%s, msg=%s)",
+            selected_batch_id,
+            video_id,
+            status,
+            msg,
+        )
+        return ["__LOCKED__\n"]
 
     except Exception as e:
-        return [
-            f"User ID: {user_id} - An error occurred while fetching details for Course_id : {selected_batch_id}, video ID {video_id}: {str(e)}\n"]
+        logging.error("freeappx V3 error fetching video details (course=%s, video=%s): %s", selected_batch_id, video_id, e)
+        return ["__LOCKED__\n"]
 
 
 def find_appx_matching_apis(search_api, appxapis_file="appxapis.json"):
@@ -634,32 +664,41 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                     outputs_1 = await process_folder_wise_course_1(session, api, selected_batch_id, headers, user_id)
                     all_outputs.extend(outputs_1)
                 
-                if all_outputs:
-                    with open(f"{clean_file_name}.txt", 'w', encoding='utf-8') as f:
-                        for output_line in all_outputs:
+                locked_count = sum(1 for line in all_outputs if line.startswith("__LOCKED__"))
+                valid_outputs = [
+                    line for line in all_outputs
+                    if line and not line.startswith(("__LOCKED__", "Did Not Found", "User ID:")) and "http" in line
+                ]
+
+                if valid_outputs:
+                    txt_path = f"{clean_file_name}.txt"
+                    with open(txt_path, 'w', encoding='utf-8') as f:
+                        for output_line in valid_outputs:
                             f.write(output_line)
-                            
+
                     end_time = time.time()
                     response_time = end_time - start_time
                     minutes = int(response_time // 60)
                     seconds = int(response_time % 60)
 
                     if minutes == 0:
-                        if seconds < 1:
-                            formatted_time = f"{response_time:.2f} seconds"
-                        else:
-                            formatted_time = f"{seconds} seconds"
+                        formatted_time = f"{response_time:.2f} seconds" if seconds < 1 else f"{seconds} seconds"
                     else:
                         formatted_time = f"{minutes} minutes {seconds} seconds"
 
-                    # Count different types of content
-                    video_count = sum(1 for line in all_outputs if not line.endswith(".pdf\n") and not line.endswith(".jpg\n") and not line.endswith(".png\n"))
-                    pdf_count = sum(1 for line in all_outputs if line.endswith(".pdf\n") or line.endswith(".pdf*") or "PDF:" in line)
-                    image_count = sum(1 for line in all_outputs if line.endswith(".jpg\n") or line.endswith(".png\n") or "IMAGE:" in line)
-                    drm_count = sum(1 for line in all_outputs if "*" in line)
-                    total_links = len(all_outputs)
-                    other_count = total_links - (video_count + pdf_count + image_count)
-                                        
+                    # Count actual valid links accurately
+                    pdf_count = sum(
+                        1 for line in valid_outputs
+                        if ".pdf" in line.lower() or "PDF:" in line or "PDF2:" in line
+                    )
+                    image_count = sum(
+                        1 for line in valid_outputs
+                        if line.lower().endswith((".jpg\n", ".jpeg\n", ".png\n", ".webp\n")) or "IMAGE:" in line
+                    )
+                    video_count = max(0, len(valid_outputs) - pdf_count - image_count)
+                    drm_count = sum(1 for line in valid_outputs if "*" in line)
+                    total_links = len(valid_outputs)
+
                     caption = (
                         f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
                         f"📱 <b>APP:</b> {selected_app_name}\n"
@@ -671,71 +710,68 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                         f"├─ 🎬 Videos: {video_count}\n"
                         f"├─ 📄 PDFs: {pdf_count}\n"
                         f"├─ 🖼 Images: {image_count}\n"
-                        f"├─ 📦 Others: {other_count}\n"
-                        f"└─ 🔐 Protected: {drm_count}\n\n"
+                        f"├─ 🔐 Protected: {drm_count}\n"
+                        f"└─ 🔒 Locked/Skipped: {locked_count}\n\n"
                         f"🚀 <b>Extracted by</b>: @{(await app.get_me()).username}\n\n"
                         f"<code>╾───• {BOT_TEXT} •───╼</code>"
                     )
-                                    
+
                     try:
-                        with open(f"{clean_file_name}.txt", 'rb') as f:
-                            if total > 50:
-                                await msg.delete()
-                            else:
-                                await editable.delete()
-                            await status_msg.delete()
-                            await m.reply_document(
-                                document=f,
-                                caption=caption,
-                                file_name=f"{clean_batch_name}.txt"
-                            )
-                            await app.send_document(
-                                chat_id=PREMIUM_LOGS,
-                                document=f,
-                                caption=caption,
-                                file_name=f"{clean_batch_name}.txt"
-                            )
+                        if total > 50:
+                            await msg.delete()
+                        else:
+                            await editable.delete()
+                        await status_msg.delete()
+                        await m.reply_document(
+                            document=txt_path,
+                            caption=caption,
+                            file_name=f"{clean_batch_name}.txt",
+                        )
+                        if PREMIUM_LOGS:
+                            try:
+                                await app.send_document(
+                                    chat_id=PREMIUM_LOGS,
+                                    document=txt_path,
+                                    caption=caption,
+                                    file_name=f"{clean_batch_name}.txt",
+                                )
+                            except Exception as le:
+                                logging.warning("Skipping PREMIUM_LOGS send in freeappx: %s", le)
                     except Exception as e:
-                        logging.error(f"Error sending document: {e}")
+                        logging.exception("Error sending document in freeappx: %s", e)
+                        await m.reply_text(f"❌ Error sending document: `{e}`")
                     finally:
                         try:
-                            os.remove(f"{clean_file_name}.txt")
-                        except:
+                            if os.path.exists(txt_path):
+                                os.remove(txt_path)
+                        except OSError:
                             pass
+                elif locked_count > 0:
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
+                    await m.reply_text(
+                        f"🔒 **0 playable links extracted for `{selected_batch_name}`**\n\n"
+                        f"• **Locked / Unauthorized items:** `{locked_count}`\n"
+                        f"• **App:** `{selected_app_name}`\n\n"
+                        "💡 **Reason:** Is app ke paid batch ke video URLs bina login ke server hide/block karta hai.\n"
+                        "👉 **Solution:** **📥 TXT Downloader → 🔑 Login Extractors → AppX (v3)** me apna account login karke extract karo!"
+                    )
                 else:
                     raise Exception("No content found in the course")
             else:
                 raise Exception("No course found")
-                    
+
         except Exception as e:
+            logging.exception("Error in process_appxwp: %s", e)
             error_msg = str(e)
             if editable:
                 try:
                     await editable.edit(f"Error: {error_msg}")
-                except:
+                except Exception:
                     await m.reply_text(f"Error: {error_msg}")
-            
+
         finally:
             await session.close()
             await CONNECTOR.close()
-
-
-@app.on_callback_query(filters.regex("^appxwp$"))
-async def appxwp_callback(client, callback_query):
-    try:
-        user_id = callback_query.from_user.id
-        await callback_query.answer()
-        processing_msg = await callback_query.message.reply_text("Processing your request...")
-        await process_appxwp(client, callback_query.message, user_id)
-        try:
-            await processing_msg.delete()
-        except:
-            pass
-    except Exception as e:
-        try:
-            await callback_query.message.reply_text(f"Error: {str(e)}")
-        except:
-            pass
-
-
-                        

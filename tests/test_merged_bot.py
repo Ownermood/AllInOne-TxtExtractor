@@ -434,6 +434,12 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(ROOT_DIR, "run_extractor.py")))
         self.assertTrue(os.path.exists(os.path.join(ROOT_DIR, "run_uploader.py")))
 
+        with open(os.path.join(ROOT_DIR, "Extractor", "modules", "freeappx.py"), encoding="utf-8") as faf:
+            freeappx_src = faf.read()
+        self.assertNotIn("Did Not Found Course_id :", freeappx_src)
+        self.assertIn("_extract_appx_video_entries", freeappx_src)
+        self.assertIn("Locked / Unauthorized items", freeappx_src)
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):
