@@ -206,6 +206,7 @@ def clean_text(text):
 @app.on_message(filters.command(["pw"]))
 async def pw_login(app, message):
     filename = None
+    LOGGER.info("PW login triggered in chat %s", message.chat.id)
     try:
         query_msg = await app.ask(
             chat_id=message.chat.id,
@@ -219,9 +220,11 @@ async def pw_login(app, message):
         user_input = (query_msg.text or "").strip()
         cleaned_token = clean_pw_token(user_input)
         mobile_candidate = normalize_indian_mobile(user_input)
+        is_phone_input = bool(re.fullmatch(r"[\d+\-\s()]+", user_input)) and len(mobile_candidate) == 10
 
-        if len(mobile_candidate) == 10 and cleaned_token.isdigit():
+        if is_phone_input:
             mob = mobile_candidate
+            LOGGER.info("PW login attempting OTP for mobile ending in %s", mob[-4:])
             await app.send_message(message.chat.id, "🔄 **Sending PW OTP... Please wait!**")
             ok, detail, sms_type_used = await asyncio.to_thread(send_pw_otp_sync, mob)
 

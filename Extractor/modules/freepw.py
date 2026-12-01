@@ -298,6 +298,7 @@ async def process_pwwp(bot: Client, m: Message, user_id: int):
         parse_pw_error,
     )
 
+    logging.info("freepw process_pwwp started for user=%s chat=%s", user_id, m.chat.id)
     editable = await m.reply_text(
         "**Enter Working PW Access Token**\n\n"
         "**OR**\n\n"
@@ -321,8 +322,10 @@ async def process_pwwp(bot: Client, m: Message, user_id: int):
         try:
             cleaned_input = clean_pw_token(raw_text1)
             mobile_candidate = normalize_indian_mobile(raw_text1)
-            if len(mobile_candidate) == 10 and cleaned_input.isdigit():
+            is_phone_input = bool(re.fullmatch(r"[\d+\-\s()]+", raw_text1)) and len(mobile_candidate) == 10
+            if is_phone_input:
                 phone = mobile_candidate
+                logging.info("freepw attempting OTP for mobile ending in %s", phone[-4:])
                 data = {
                     "username": phone,
                     "countryCode": "+91",
