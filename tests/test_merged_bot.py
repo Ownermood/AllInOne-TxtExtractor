@@ -90,8 +90,18 @@ def _install_pyrogram_stub_if_missing():
     types_mod.Message = MagicMock
     types_mod.User = MagicMock
     types_mod.CallbackQuery = MagicMock
-    types_mod.InlineKeyboardButton = MagicMock
-    types_mod.InlineKeyboardMarkup = MagicMock
+    class _InlineButton:
+        def __init__(self, text, callback_data=None, url=None):
+            self.text = text
+            self.callback_data = callback_data
+            self.url = url
+
+    class _InlineMarkup:
+        def __init__(self, inline_keyboard):
+            self.inline_keyboard = inline_keyboard
+
+    types_mod.InlineKeyboardButton = _InlineButton
+    types_mod.InlineKeyboardMarkup = _InlineMarkup
     session_mod.Session = MagicMock
     handlers_mod = types.ModuleType("pyrogram.handlers")
     handlers_mod.MessageHandler = MagicMock
