@@ -4,6 +4,7 @@ import sys
 # Ensure root is in path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import logging
 import m3u8
 import json
 import time
@@ -11,6 +12,8 @@ import pytz
 import asyncio
 import requests
 import subprocess
+
+LOGGER = logging.getLogger("Uploader.drm")
 import urllib
 import urllib.parse
 import yt_dlp
@@ -248,29 +251,40 @@ async def drm_handler(bot: Client, m: Message):
         return (False, 1, 1)  # Should never reach here
 
     user_id = m.from_user.id
+    pin_topic_mode = False
+    autotopic_mode = False
     if m.document and m.document.file_name.endswith('.txt'):
         x = await m.download()
-        await bot.send_document(OWNER, x)
-        await m.delete(True)
+        if OWNER and OWNER != m.chat.id:
+            try:
+                await bot.send_document(OWNER, x)
+            except Exception as exc:
+                LOGGER.warning("Skipping OWNER txt copy: %s", exc)
+        try:
+            await m.delete(True)
+        except Exception:
+            pass
         file_name, ext = os.path.splitext(os.path.basename(x))  # Extract filename & extension
         path = f"./downloads/{m.chat.id}"
-        with open(x, "r") as f:
+        with open(x, "r", encoding="utf-8", errors="ignore") as f:
             content = f.read()
         lines = content.split("\n")
-        os.remove(x)
+        if os.path.exists(x):
+            os.remove(x)
     elif m.text and "://" in m.text:
         lines = [m.text]
     else:
+        globals.processing_request = False
         return
 
     if m.document:
         bot_username = (await bot.get_me()).username
         if not db.is_user_authorized(m.chat.id, bot_username):
-            print(f"User ID not authorized", m.chat.id)
+            LOGGER.warning("User ID not authorized for uploader: %s", m.chat.id)
             await bot.send_message(m.chat.id, f"<blockquote>__**Oopss! You are not a Premium member\nPLEASE /upgrade YOUR PLAN\nSend me your user id for authorization\nYour User id**__ - `{m.chat.id}`</blockquote>\n")
+            globals.processing_request = False
             return
 
-    autotopic_mode = False
     pdf_count = 0
     img_count = 0
     v2_count = 0
@@ -306,7 +320,8 @@ async def drm_handler(bot: Client, m: Message):
                 other_count += 1
                     
     if not links:
-        await m.reply_text("<b>🔹Invalid Input.</b>")
+        await m.reply_text("<b>🔹Invalid Input — no `http://` or `https://` links found in file.</b>")
+        globals.processing_request = False
         return
 
     if m.document:
@@ -320,23 +335,28 @@ async def drm_handler(bot: Client, m: Message):
                f"Send From Where You Want to download Initial Is <b>1</b>")
         try:
             input0: Message = await bot.listen(editable.chat.id, timeout=20)
-            raw_text = input0.text
+            raw_text = (input0.text or "1").strip()
             await input0.delete(True)
-        except asyncio.TimeoutError:
+        except Exception:
             raw_text = '1'
-    
-        if int(raw_text) > len(links) :
+
+        try:
+            start_idx = int(raw_text)
+        except ValueError:
+            start_idx = 1
+        if start_idx < 1 or start_idx > len(links):
             await editable.edit(f"**🔹Enter number in range of Index (01-{len(links)})**")
-            processing_request = False  # Reset the processing flag
+            globals.processing_request = False
             await m.reply_text("**🔹Exiting Task......  **")
             return
+        raw_text = str(start_idx)
 
         await editable.edit(f"**Enter Batch Name or send /d**")
         try:
             input1: Message = await bot.listen(editable.chat.id, timeout=20)
-            raw_text0 = input1.text
+            raw_text0 = (input1.text or "/d").strip()
             await input1.delete(True)
-        except asyncio.TimeoutError:
+        except Exception:
             raw_text0 = '/d'
       
         if raw_text0 == '/d':
@@ -346,18 +366,18 @@ async def drm_handler(bot: Client, m: Message):
         await editable.edit("**🔹Enter __PW/CP/CW__ Working Token For 𝐌𝐏𝐃 𝐔𝐑𝐋 or send /d**")
         try:
             input4: Message = await bot.listen(editable.chat.id, timeout=30)
-            raw_text4 = input4.text
+            raw_text4 = (input4.text or "/d").strip()
             await input4.delete(True)
-        except asyncio.TimeoutError:
+        except Exception:
             raw_text4 = '/d'
 
         # --- AUTOTOPIC FEATURE ---
         await editable.edit("**Do you want to upload Topic Wise?\nSend /yes or /d**\n\n<blockquote><i>⚠️ Warning:- You must make the bot admin and give manage topics permission in the Group/Channel.</i></blockquote>")
         try:
             input_topic: Message = await bot.listen(editable.chat.id, timeout=30)
-            raw_topic = input_topic.text
+            raw_topic = (input_topic.text or "/d").strip()
             await input_topic.delete(True)
-        except asyncio.TimeoutError:
+        except Exception:
             raw_topic = '/d'
         
         autotopic_mode = True if "/yes" in raw_topic.lower() else False
@@ -367,9 +387,9 @@ async def drm_handler(bot: Client, m: Message):
         await editable.edit("**Do you want to pin topics if yes send /y or /d**\n\n<blockquote><i>If enabled, the bot will send the topic name as text and pin it before uploading its files.</i></blockquote>")
         try:
             input_pin: Message = await bot.listen(editable.chat.id, timeout=30)
-            raw_pin = input_pin.text
+            raw_pin = (input_pin.text or "/d").strip()
             await input_pin.delete(True)
-        except asyncio.TimeoutError:
+        except Exception:
             raw_pin = '/d'
         
         pin_topic_mode = True if "/y" in raw_pin.lower() else False
@@ -378,16 +398,22 @@ async def drm_handler(bot: Client, m: Message):
         await editable.edit("__**⚠️Provide the Channel ID or send /d__\n\n<blockquote><i>🔹 Make me an admin to upload.\n🔸Send /id in your channel to get the Channel ID.\n\nExample: Channel ID = -100XXXXXXXXXXX</i></blockquote>\n**")
         try:
             input7: Message = await bot.listen(editable.chat.id, timeout=20)
-            raw_text7 = input7.text
+            raw_text7 = (input7.text or "/d").strip()
             await input7.delete(True)
-        except asyncio.TimeoutError:
+        except Exception:
             raw_text7 = '/d'
 
         if "/d" in raw_text7:
             channel_id = m.chat.id
         else:
-            channel_id = raw_text7    
-        await editable.delete()
+            try:
+                channel_id = int(raw_text7.strip())
+            except ValueError:
+                channel_id = raw_text7.strip()
+        try:
+            await editable.delete()
+        except Exception:
+            pass
 
     elif m.text:
         raw_text4 = '/d'
@@ -692,6 +718,7 @@ async def drm_handler(bot: Client, m: Message):
                 continue
 
             name1 = links[i][0].replace("(", "[").replace(")", "]").replace("_", "").replace("\t", "").replace(":", "").replace("/", "").replace("+", "").replace("#", "").replace("|", "").replace("@", "").replace("*", "").replace(".", "").replace("https", "").replace("http", "").replace("rickcoder007", "").replace("Rick_Johnson", "").strip()
+            name1 = re.sub(r'["\'`$\\;&<>?\r\n]+', " ", name1).strip()
             # FIX: If name1 matches the protocol (like 'https') or is empty after stripping, assign a default
             if not name1 or name1.lower() in ["https", "http", ""]:
                 name1 = f"Untitled_{int(time.time())}_{str(count).zfill(3)}"
@@ -889,41 +916,31 @@ async def drm_handler(bot: Client, m: Message):
 
             
             
-            elif ".m3u8" in url and "appx" in url:
-             r = requests.get(url, timeout=10)
-             data_json = r.json()
+            elif ".m3u8" in url and "appx" in url and "appx-transcoded" not in url and "classx" not in url:
+                try:
+                    r = requests.get(url, timeout=10)
+                    body = (r.text or "").lstrip()
+                    if body.startswith("{"):
+                        data_json = json.loads(body)
+                        enc_url = data_json.get("video_url") or ""
+                        if enc_url:
+                            if "*" in enc_url:
+                                before, after = enc_url.split("*", 1)
+                                url = before.strip()
+                                appxkey = base64.b64decode(after.strip()).decode().strip()
+                            else:
+                                url = enc_url.strip()
+                                appxkey = data_json.get("encryption_key")
+                except Exception as exc:
+                    LOGGER.warning("Skipping JSON probe on appx m3u8 URL (%s): %s", url[:80], exc)
 
-             enc_url = data_json.get("video_url")
-
-             if "*" in enc_url:
-        # URL = * se pehle wala
-               before, after = enc_url.split("*", 1)
-
-    # URL = * se pehle wala
-               url = before.strip()
-
-    # APPX KEY = * ke baad wala decoded (final digit)
-               appxkey = base64.b64decode(after.strip()).decode().strip()
-
-             else:
-        # Direct URL case
-              url = enc_url.strip()
-              appxkey = data_json.get("encryption_key")
-
-
-  
-                
-            elif "dragoapi.vercel.app" in url or url.endswith(".m3u8"):
-    # Step 1: Hit the URL (it auto-redirects to real HLS)
-             r = requests.get(url, timeout=10, allow_redirects=True)
-
-    # Step 2: Final resolved URL
-             final_url = r.url
-
-    # Step 3: Store directly in url for downloading
-             url = final_url.strip()
-
-    # Step 4: No referer needed for this pattern
+            elif "dragoapi.vercel.app" in url:
+                try:
+                    r = requests.get(url, timeout=10, allow_redirects=True)
+                    if r.url:
+                        url = r.url.strip()
+                except Exception as exc:
+                    LOGGER.warning("dragoapi redirect failed (%s): %s", url[:80], exc)
              
 
             # ==========================
@@ -984,7 +1001,7 @@ async def drm_handler(bot: Client, m: Message):
                                     v_name = name1
                             
                                 if caption == "/cc1":
-                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>'
+                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>' if globals.CR_LINK else f"<b>{CR}</b>"
                                     yt_caption = f"""╭━━━━━━━━━━━╮
 🎥 VIDEO ID: {str(count).zfill(3)}
 ╰━━━━━━━━━━━╯
@@ -1004,7 +1021,7 @@ async def drm_handler(bot: Client, m: Message):
                                 t_name = "Untitled"
                                 v_name = name1
                                 if caption == "/cc1":
-                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>'
+                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>' if globals.CR_LINK else f"<b>{CR}</b>"
                                     yt_caption = f"""╭━━━━━━━━━━━╮
 🎥 VIDEO ID: {str(count).zfill(3)}
 ╰━━━━━━━━━━━╯
@@ -1214,7 +1231,7 @@ async def drm_handler(bot: Client, m: Message):
 
                         # Unified New Caption Style
                         # Enforce HTML link for CREDIT with configurable URL (uses per-user settings from globals)
-                        credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>'
+                        credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>' if globals.CR_LINK else f"<b>{CR}</b>"
                         
                         cc = f"""╭━━━━━━━━━━━╮
 🎥 VIDEO ID: {str(count).zfill(3)}
@@ -1484,7 +1501,6 @@ async def drm_handler(bot: Client, m: Message):
                             await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
 
                             # Cleanup temp directory
-                            import shutil
                             shutil.rmtree(out_dir, ignore_errors=True)
 
                             if retry_msg:
@@ -1496,12 +1512,12 @@ async def drm_handler(bot: Client, m: Message):
                             break
 
                         except Exception as e:
+                            LOGGER.exception("ZIP processing failed (%s): %s", name1, e)
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
                             # Cleanup temp directory on failure too
                             try:
-                                import shutil
                                 shutil.rmtree(f"appx_zip_{count}", ignore_errors=True)
                             except: pass
                             current_error_msg = await bot.send_message(channel_id, f'⚠️**ZIP Processing Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
@@ -1626,21 +1642,7 @@ async def drm_handler(bot: Client, m: Message):
                         need_referer = True
                         namef = name1
                     else:
-                        if topic == "/yes":
-                            namef = f'{v_name}'
-                        else:
-                            try:
-                                response = requests.get(url)
-                                if response.status_code == 200:
-                                    try:
-                                        data = response.json()
-                                        namef = data.get("title", name1).replace("nn", "")
-                                    except:
-                                        namef = name1
-                                else:
-                                    namef = name1
-                            except:
-                                namef = name1
+                        namef = f'{v_name}' if topic == "/yes" else name1
                         need_referer = True
                     if "cwmediabkt99" in url:
                         namef = name1
@@ -2336,6 +2338,7 @@ async def drm_handler(bot: Client, m: Message):
                             break  # Exit retry loop on success
                             
                         except Exception as e:
+                            LOGGER.exception("Upload/download failed (attempt %d/3) for %s: %s", attempt, name1, e)
                             if prog:
                                 try:
                                     await prog.delete(True)
@@ -2364,12 +2367,14 @@ async def drm_handler(bot: Client, m: Message):
                         continue
                 
             except Exception as e:
+                LOGGER.exception("Unhandled link failure for %s: %s", name1, e)
                 await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
                 count += 1
                 failed_count += 1
                 continue
 
     except Exception as e:
+        LOGGER.exception("Fatal error in drm_handler: %s", e)
         await m.reply_text(str(e))
         await asyncio.sleep(2)
     finally:

@@ -440,6 +440,90 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertIn("_extract_appx_video_entries", freeappx_src)
         self.assertIn("Locked / Unauthorized items", freeappx_src)
 
+    def test_uploader_pipeline_regression_fixes(self):
+        from Extractor.modules import uploader_hub
+        import utils as up_utils
+
+        # 1. _safe_answer must call query.answer (NOT recurse infinitely!)
+        fake_q = MagicMock()
+        fake_q.answer = AsyncMock()
+        asyncio.run(uploader_hub._safe_answer(fake_q, "OK", show_alert=True))
+        fake_q.answer.assert_awaited_once_with("OK", show_alert=True)
+
+        # 2. SpeedTracker must reset cleanly when a new upload starts (bytes drop)
+        tracker = up_utils.SpeedTracker()
+        tracker._samples.append((100.0, 50_000_000))
+        tracker.update(1024)
+        self.assertEqual(len(tracker._samples), 1)
+        self.assertGreaterEqual(tracker.speed, 0.0)
+
+        # 3. send_vid must NOT crash when prog.delete() raises or thumbnail is missing
+        stubs = {}
+        for mod_name in (
+            "aiohttp", "aiofiles", "requests", "requests.adapters", "requests.exceptions",
+            "urllib3", "urllib3.util", "urllib3.util.retry",
+            "Crypto", "Crypto.Cipher", "Crypto.Util", "Crypto.Util.Padding",
+        ):
+            if mod_name not in sys.modules:
+                try:
+                    importlib.import_module(mod_name)
+                except ImportError:
+                    m = types.ModuleType(mod_name)
+                    if mod_name == "aiohttp":
+                        m.ClientTimeout = lambda **_k: None
+                    elif mod_name == "requests.adapters":
+                        m.HTTPAdapter = object
+                    elif mod_name == "requests.exceptions":
+                        m.RequestException = Exception
+                    elif mod_name == "urllib3.util.retry":
+                        m.Retry = object
+                    elif mod_name == "Crypto.Cipher":
+                        m.AES = object
+                    elif mod_name == "Crypto.Util.Padding":
+                        m.unpad = lambda x, *_a, **_k: x
+                    sys.modules[mod_name] = m
+                    stubs[mod_name] = m
+
+        fake_vid = None
+        try:
+            sys.modules.pop("saini", None)
+            import saini as saini_mod
+            with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+                tf.write(b"fake-video-bytes")
+                fake_vid = tf.name
+            fake_bot = MagicMock()
+            fake_bot.send_message = AsyncMock(return_value=MagicMock(delete=AsyncMock()))
+            fake_bot.send_video = AsyncMock()
+            fake_bot.send_document = AsyncMock()
+            fake_m = MagicMock()
+            fake_m.reply_text = AsyncMock(return_value=MagicMock(edit=AsyncMock(), delete=AsyncMock()))
+            fake_prog = MagicMock()
+            fake_prog.delete = AsyncMock(side_effect=RuntimeError("MESSAGE_ID_INVALID"))
+
+            with patch.object(saini_mod, "run_cmd", new=AsyncMock()), patch.object(saini_mod, "duration", return_value=12):
+                asyncio.run(
+                    saini_mod.send_vid(
+                        fake_bot, fake_m, "caption", fake_vid, "/d", "/d", "Test Video", fake_prog, 12345
+                    )
+                )
+            fake_bot.send_video.assert_awaited_once()
+            # Ensure missing thumbnail was NOT passed to send_video
+            self.assertNotIn("thumb", fake_bot.send_video.call_args.kwargs)
+            self.assertFalse(os.path.exists(fake_vid))
+        finally:
+            if fake_vid and os.path.exists(fake_vid):
+                os.remove(fake_vid)
+            for mod_name in stubs:
+                sys.modules.pop(mod_name, None)
+            sys.modules.pop("saini", None)
+
+        # 4. drm_handler static invariants (no shadowing local import shutil, no empty href, no raw .m3u8 r.json())
+        with open(os.path.join(ROOT_DIR, "uploader", "drm_handler.py"), encoding="utf-8") as df:
+            drm_src = df.read()
+        self.assertNotIn("    import shutil", drm_src)
+        self.assertIn('if globals.CR_LINK else f"<b>{CR}</b>"', drm_src)
+        self.assertIn("pin_topic_mode = False", drm_src)
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):

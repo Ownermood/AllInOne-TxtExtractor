@@ -98,62 +98,69 @@ async def get_or_create_forum_topic(db, bot_username, chat_id, topic_name):
         print(f"Failed to create topic '{topic_name}': {e}")
         return None
 
-async def send_document_with_fallback(bot, chat_id, document, caption, message_thread_id, **kwargs):
-    """
-    Sends a document with automatic fallback to reply_to_message_id if message_thread_id fails.
-    """
+async def send_document_with_fallback(bot, chat_id, document, caption, message_thread_id=None, **kwargs):
+    """Sends a document with automatic fallback when message_thread_id is unset or unsupported."""
+    if not message_thread_id:
+        return await bot.send_document(chat_id=chat_id, document=document, caption=caption, **kwargs)
     try:
         return await bot.send_document(
             chat_id=chat_id,
             document=document,
             caption=caption,
             message_thread_id=message_thread_id,
-            **kwargs
+            **kwargs,
         )
     except TypeError:
-        # Fallback for older Pyrogram/Pyrofork versions
         return await bot.send_document(
             chat_id=chat_id,
             document=document,
             caption=caption,
             reply_to_message_id=message_thread_id,
-            **kwargs
+            **kwargs,
         )
+    except Exception as exc:
+        if "TOPIC" in str(exc).upper() or "THREAD" in str(exc).upper():
+            return await bot.send_document(chat_id=chat_id, document=document, caption=caption, **kwargs)
+        raise
 
-async def send_video_with_fallback(bot, chat_id, video, caption, message_thread_id, **kwargs):
-    """
-    Sends a video with automatic fallback.
-    """
+
+async def send_video_with_fallback(bot, chat_id, video, caption, message_thread_id=None, **kwargs):
+    """Sends a video with automatic fallback when message_thread_id is unset or unsupported."""
+    if not message_thread_id:
+        return await bot.send_video(chat_id=chat_id, video=video, caption=caption, **kwargs)
     try:
-        print(f"DEBUG: Attempting send_video with message_thread_id={message_thread_id}")
         return await bot.send_video(
             chat_id=chat_id,
             video=video,
             caption=caption,
             message_thread_id=message_thread_id,
-            **kwargs
+            **kwargs,
         )
     except TypeError:
-        print(f"DEBUG: Falling back to reply_to_message_id={message_thread_id}")
         return await bot.send_video(
             chat_id=chat_id,
             video=video,
             caption=caption,
             reply_to_message_id=message_thread_id,
-            **kwargs
+            **kwargs,
         )
+    except Exception as exc:
+        if "TOPIC" in str(exc).upper() or "THREAD" in str(exc).upper():
+            return await bot.send_video(chat_id=chat_id, video=video, caption=caption, **kwargs)
+        raise
 
-async def send_photo_with_fallback(bot, chat_id, photo, caption, message_thread_id, **kwargs):
-    """
-    Sends a photo with automatic fallback.
-    """
+
+async def send_photo_with_fallback(bot, chat_id, photo, caption, message_thread_id=None, **kwargs):
+    """Sends a photo with automatic fallback when message_thread_id is unset or unsupported."""
+    if not message_thread_id:
+        return await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption, **kwargs)
     try:
         return await bot.send_photo(
             chat_id=chat_id,
             photo=photo,
             caption=caption,
             message_thread_id=message_thread_id,
-            **kwargs
+            **kwargs,
         )
     except TypeError:
         return await bot.send_photo(
@@ -161,5 +168,9 @@ async def send_photo_with_fallback(bot, chat_id, photo, caption, message_thread_
             photo=photo,
             caption=caption,
             reply_to_message_id=message_thread_id,
-            **kwargs
+            **kwargs,
         )
+    except Exception as exc:
+        if "TOPIC" in str(exc).upper() or "THREAD" in str(exc).upper():
+            return await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption, **kwargs)
+        raise

@@ -12,6 +12,8 @@ from Extractor.core.compat import tgcrypto  # noqa: F401
 import subprocess
 import concurrent.futures
 import math
+import shutil
+import zipfile
 from math import ceil
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -873,50 +875,69 @@ async def send_vid(
     channel_id,
     message_thread_id=None
 ):
+    if not filename or not os.path.isfile(filename):
+        raise FileNotFoundError(f"Downloaded video file not found: {filename}")
+
+    # Safely remove download progress message if not already deleted by caller
+    if prog is not None:
+        try:
+            await prog.delete(True)
+        except Exception:
+            pass
+
     # ==========================
-    # THUMBNAIL GENERATION
+    # THUMBNAIL GENERATION (safe for short videos < 10s too)
     # ==========================
     thumb_path = f"{filename}.jpg"
-    await run_cmd(
-        f'ffmpeg -y -i "{filename}" -ss 00:00:10 -vframes 1 "{thumb_path}"'
-    )
+    if thumb == "/d":
+        await run_cmd(f'ffmpeg -y -i "{filename}" -ss 00:00:02 -vframes 1 "{thumb_path}"')
+        if not os.path.isfile(thumb_path) or os.path.getsize(thumb_path) == 0:
+            await run_cmd(f'ffmpeg -y -i "{filename}" -ss 00:00:00 -vframes 1 "{thumb_path}"')
 
-    await prog.delete(True)
-
-    reply1 = await bot.send_message(
-        channel_id,
-        f"**📩 Uploading Video 📩:-**\n<blockquote>**{name}**</blockquote>"
-    )
-
-    reply = await m.reply_text(
-        f"**Generate Thumbnail:**\n<blockquote>**{name}**</blockquote>"
-    )
+    reply1 = None
+    reply = None
+    try:
+        reply1 = await bot.send_message(
+            channel_id,
+            f"**📩 Uploading Video 📩:-**\n<blockquote>**{name}**</blockquote>"
+        )
+    except Exception as exc:
+        logging.warning("send_vid status msg failed: %s", exc)
 
     try:
+        reply = await m.reply_text(
+            f"**Preparing Upload:**\n<blockquote>**{name}**</blockquote>"
+        )
+    except Exception as exc:
+        logging.warning("send_vid reply msg failed: %s", exc)
+
+    w_filename = filename
+    try:
         # ==========================
-        # THUMB SELECTION
+        # THUMB SELECTION (never pass a missing path to Pyrogram!)
         # ==========================
-        thumbnail = thumb_path if thumb == "/d" else thumb
+        candidate_thumb = thumb_path if thumb == "/d" else thumb
+        thumbnail = candidate_thumb if (isinstance(candidate_thumb, str) and os.path.isfile(candidate_thumb) and os.path.getsize(candidate_thumb) > 0) else None
 
         # ==========================
         # WATERMARK PROCESS
         # ==========================
-        if vidwatermark == "/d":
-            w_filename = filename
-        else:
+        if vidwatermark != "/d":
             w_filename = f"w_{os.path.basename(filename)}"
             font_path = "vidwater.ttf"
-            
-            # Update user about watermark process
-            await reply.edit(f"**🎨 Applying Watermark...**\n<blockquote>**{name}**</blockquote>")
-            
+            safe_wm = str(vidwatermark).replace("'", "").replace(":", " ")
+
+            if reply:
+                try:
+                    await reply.edit(f"**🎨 Applying Watermark...**\n<blockquote>**{name}**</blockquote>")
+                except Exception:
+                    pass
+
             try:
-                # Check if font file exists
                 if not os.path.exists(font_path):
-                    print(f"⚠️ Font file not found: {font_path}, using default font")
                     watermark_cmd = (
                         f'ffmpeg -y -i "{filename}" -vf '
-                        f'"drawtext=text=\'{vidwatermark}\':'
+                        f'"drawtext=text=\'{safe_wm}\':'
                         f'fontcolor=white@0.3:fontsize=h/6:'
                         f'x=(w-text_w)/2:y=(h-text_h)/2" '
                         f'-codec:a copy "{w_filename}"'
@@ -924,184 +945,112 @@ async def send_vid(
                 else:
                     watermark_cmd = (
                         f'ffmpeg -y -i "{filename}" -vf '
-                        f'"drawtext=fontfile={font_path}:text=\'{vidwatermark}\':'
+                        f'"drawtext=fontfile={font_path}:text=\'{safe_wm}\':'
                         f'fontcolor=white@0.3:fontsize=h/6:'
                         f'x=(w-text_w)/2:y=(h-text_h)/2" '
                         f'-codec:a copy "{w_filename}"'
                     )
-                
-                print(f"🎨 Applying watermark: {vidwatermark}")
+
+                logging.info("Applying watermark to %s", filename)
                 await run_cmd(watermark_cmd)
-                
-                # Check if watermarked file was created successfully
+
                 if not os.path.exists(w_filename) or os.path.getsize(w_filename) == 0:
-                    print(f"⚠️ Watermark failed, using original file")
+                    logging.warning("Watermark failed for %s, uploading original file", filename)
                     w_filename = filename
-                    await reply.edit(f"**⚠️ Watermark failed, uploading without watermark**\n<blockquote>**{name}**</blockquote>")
-                else:
-                    print(f"✅ Watermark applied successfully")
-                    await reply.edit(f"**✅ Watermark Applied**\n<blockquote>**{name}**</blockquote>")
-                    
             except Exception as e:
-                print(f"❌ Watermark error: {e}")
+                logging.error("Watermark error for %s: %s", filename, e)
                 w_filename = filename
-                await reply.edit(f"**⚠️ Watermark error, uploading without watermark**\n<blockquote>**{name}**</blockquote>")
+
+        async def _upload_single_video(video_file: str, cap: str):
+            dur = max(0, int(duration(video_file)))
+            start_time = time.time()
+            video_kwargs = {
+                "supports_streaming": True,
+                "height": 720,
+                "width": 1280,
+                "duration": dur,
+            }
+            if thumbnail:
+                video_kwargs["thumb"] = thumbnail
+            if reply:
+                video_kwargs["progress"] = progress_bar
+                video_kwargs["progress_args"] = (reply, start_time)
+
+            try:
+                await send_video_with_fallback(
+                    bot,
+                    chat_id=channel_id,
+                    video=video_file,
+                    caption=cap,
+                    message_thread_id=message_thread_id,
+                    **video_kwargs,
+                )
+            except Exception as vid_err:
+                logging.warning("send_video failed for %s (%s); falling back to send_document", video_file, vid_err)
+                doc_kwargs = {}
+                if thumbnail:
+                    doc_kwargs["thumb"] = thumbnail
+                if reply:
+                    doc_kwargs["progress"] = progress_bar
+                    doc_kwargs["progress_args"] = (reply, start_time)
+                await send_document_with_fallback(
+                    bot,
+                    chat_id=channel_id,
+                    document=video_file,
+                    caption=cap,
+                    message_thread_id=message_thread_id,
+                    **doc_kwargs,
+                )
 
         # ==========================
         # FILE SIZE CHECK & SPLITTING
         # ==========================
         file_size = os.path.getsize(w_filename)
         max_size = 2 * 1024 * 1024 * 1024  # 2 GB
-        
+
         if file_size > max_size:
-            # File is larger than 2 GB, split it
-            await reply.edit(f"**File size: {file_size / (1024**3):.2f} GB**\n**Splitting into parts...**\n<blockquote>**{name}**</blockquote>")
+            if reply:
+                try:
+                    await reply.edit(f"**File size: {file_size / (1024**3):.2f} GB**\n**Splitting into parts...**\n<blockquote>**{name}**</blockquote>")
+                except Exception:
+                    pass
             split_files = await split_file(w_filename, max_size)
-            
-            # Remove original large file after splitting
-            if len(split_files) > 1 and w_filename != filename:
+
+            if len(split_files) > 1 and w_filename != filename and os.path.exists(w_filename):
                 try:
                     os.remove(w_filename)
-                except:
+                except OSError:
                     pass
-            
-            # Upload each part
+
             for idx, part_file in enumerate(split_files, 1):
-                dur = int(duration(part_file))
-                start_time = time.time()
-                
                 part_caption = f"{cc}\n\n**Part {idx}/{len(split_files)}**"
-                
-                await reply.edit(f"**📩 Uploading Part {idx}/{len(split_files)} 📩**\n<blockquote>**{name}**</blockquote>")
-                
-                try:
-                    if message_thread_id:
-                        await send_video_with_fallback(bot,
-                            chat_id=channel_id,
-                            video=part_file,
-                            caption=part_caption,
-                            message_thread_id=message_thread_id,
-                            supports_streaming=True,
-                            height=720,
-                            width=1280,
-                            thumb=thumbnail,
-                            duration=dur,
-                            progress=progress_bar,
-                            progress_args=(reply, start_time)
-                        )
-                    else:
-                        await bot.send_video(
-                            chat_id=channel_id,
-                            video=part_file,
-                            caption=part_caption,
-                            supports_streaming=True,
-                            height=720,
-                            width=1280,
-                            thumb=thumbnail,
-                            duration=dur,
-                            progress=progress_bar,
-                            progress_args=(reply, start_time)
-                        )
-                except Exception:
-                    if message_thread_id:
-                        await send_document_with_fallback(bot,
-                            chat_id=channel_id,
-                            document=part_file,
-                            caption=part_caption,
-                            message_thread_id=message_thread_id,
-                            progress=progress_bar,
-                            progress_args=(reply, start_time)
-                        )
-                    else:
-                        await bot.send_document(
-                            chat_id=channel_id,
-                            document=part_file,
-                            caption=part_caption,
-                            progress=progress_bar,
-                            progress_args=(reply, start_time)
-                        )
-                
-                # Clean up part file after upload
-                try:
-                    os.remove(part_file)
-                except:
-                    pass
+                if reply:
+                    try:
+                        await reply.edit(f"**📩 Uploading Part {idx}/{len(split_files)} 📩**\n<blockquote>**{name}**</blockquote>")
+                    except Exception:
+                        pass
+                await _upload_single_video(part_file, part_caption)
+                if os.path.exists(part_file):
+                    try:
+                        os.remove(part_file)
+                    except OSError:
+                        pass
         else:
-            # File is smaller than 2 GB, upload normally
-            dur = int(duration(w_filename))
-            start_time = time.time()
+            await _upload_single_video(w_filename, cc)
 
-            # ==========================
-            # UPLOAD (VIDEO → DOC FALLBACK)
-            # ==========================
-            try:
-                if message_thread_id:
-                    await send_video_with_fallback(bot,
-                        chat_id=channel_id,
-                        video=w_filename,
-                        caption=cc,
-                        message_thread_id=message_thread_id,
-                        supports_streaming=True,
-                        height=720,
-                        width=1280,
-                        thumb=thumbnail,
-                        duration=dur,
-                        progress=progress_bar,
-                        progress_args=(reply, start_time)
-                    )
-                else:
-                    await bot.send_video(
-                        chat_id=channel_id,
-                        video=w_filename,
-                        caption=cc,
-                        supports_streaming=True,
-                        height=720,
-                        width=1280,
-                        thumb=thumbnail,
-                        duration=dur,
-                        progress=progress_bar,
-                        progress_args=(reply, start_time)
-                    )
-            except Exception:
-                if message_thread_id:
-                    await send_document_with_fallback(bot,
-                        chat_id=channel_id,
-                        document=w_filename,
-                        caption=cc,
-                        message_thread_id=message_thread_id,
-                        progress=progress_bar,
-                        progress_args=(reply, start_time)
-                    )
-                else:
-                    await bot.send_document(
-                        chat_id=channel_id,
-                        document=w_filename,
-                        caption=cc,
-                        progress=progress_bar,
-                        progress_args=(reply, start_time)
-                    )
-            
-            # ==========================
-            # CLEANUP
-            # ==========================
-            os.remove(w_filename)
-    
     finally:
-        try:
-            await reply.delete(True)
-        except:
-            pass
-        try:
-            await reply1.delete(True)
-        except:
-            pass
-        try:
-            os.remove(f"{filename}.jpg")
-        except:
-            pass
-
-import zipfile
-import shutil
+        for msg_obj in (reply, reply1):
+            if msg_obj is not None:
+                try:
+                    await msg_obj.delete(True)
+                except Exception:
+                    pass
+        for path_to_clean in {w_filename, filename, thumb_path}:
+            if path_to_clean and os.path.exists(path_to_clean):
+                try:
+                    os.remove(path_to_clean)
+                except OSError:
+                    pass
 
 async def download_and_extract_pdf(url, name):
     try:

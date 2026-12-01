@@ -26,6 +26,8 @@ class SpeedTracker:
         self._samples = collections.deque(maxlen=window)   # (time, bytes)
 
     def update(self, current_bytes: int):
+        if self._samples and current_bytes < self._samples[-1][1]:
+            self._samples.clear()
         self._samples.append((time.time(), current_bytes))
 
     @property
@@ -35,9 +37,10 @@ class SpeedTracker:
         t0, b0 = self._samples[0]
         t1, b1 = self._samples[-1]
         dt = t1 - t0
-        return (b1 - b0) / dt if dt > 0 else 0.0
+        delta = b1 - b0
+        return (delta / dt) if (dt > 0 and delta > 0) else 0.0
 
-# Global speed tracker (one per upload session – reset via SpeedTracker())
+# Global speed tracker (auto-resets when a new upload starts)
 _speed_tracker = SpeedTracker()
 
 def hrb(value, digits=2, delim="", postfix=""):  

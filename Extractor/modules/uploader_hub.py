@@ -118,7 +118,7 @@ def build_settings_text() -> str:
 async def _safe_answer(query, text: str = "", show_alert: bool = False) -> None:
     """Acknowledge callback query safely (ignores expired QUERY_ID_INVALID after mobile reconnects)."""
     try:
-        await _safe_answer(query, text, show_alert=show_alert)
+        await query.answer(text, show_alert=show_alert)
     except Exception:
         pass
 
@@ -567,6 +567,10 @@ async def clean_command(_: Client, m: Message):
     group=5,
 )
 async def call_drm_handler(bot: Client, m: Message):
+    # Avoid intercepting user replies while an upload job is already running
+    if up_globals is not None and up_globals.processing_request:
+        return
+
     # Only process .txt documents or direct URLs so random casual text doesn't spam users
     if m.document:
         fname = (m.document.file_name or "").lower()
@@ -578,9 +582,13 @@ async def call_drm_handler(bot: Client, m: Message):
             return
 
     try:
+        LOGGER.info("Starting DRM uploader for chat=%s (%s)", m.chat.id, "txt-doc" if m.document else "direct-url")
         from drm_handler import drm_handler
         await drm_handler(bot, m)
     except Exception as exc:
+        if up_globals is not None:
+            up_globals.processing_request = False
+        LOGGER.exception("DRM Uploader Error in chat=%s: %s", m.chat.id, exc)
         await m.reply_text(f"❌ **DRM Uploader Error:** `{exc}`")
 
 
