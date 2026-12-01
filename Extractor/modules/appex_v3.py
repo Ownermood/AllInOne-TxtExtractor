@@ -461,40 +461,98 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
         # Save verified session for automatic reuse!
         _save_appx_session(message.chat.id, api_base, userid, token, app_name)
 
-    # 3. Display available batches cleanly
+    # 3. Classify and display Purchased/Paid vs Free/Without-Purchase batches separately
+    def _is_purchased_course(ct: dict) -> bool:
+        for flag in ("is_purchased", "purchased", "purchase_status"):
+            if flag in ct and ct[flag] is not None and str(ct[flag]).strip() != "":
+                val = str(ct[flag]).strip().lower()
+                return val in ("1", "true", "yes", "paid", "active")
+        for flag in ("is_paid", "paid"):
+            if flag in ct and ct[flag] is not None and str(ct[flag]).strip() != "":
+                val = str(ct[flag]).strip().lower()
+                if val in ("0", "false", "no", "free"):
+                    return False
+                if val in ("1", "true", "yes", "paid"):
+                    return True
+        raw_price = str(ct.get("price", "")).replace("₹", "").replace(",", "").strip().lower()
+        if raw_price in ("", "0", "0.0", "0.00", "free", "none", "null"):
+            return False
+        try:
+            return float(raw_price) > 0
+        except ValueError:
+            return True
+
     mc1 = {"data": courses}
-    FFF = "𝗕𝗔𝗧𝗖𝗛 𝗜𝗗 ➤ 𝗕𝗔𝗧𝗖𝗛 𝗡𝗔𝗠𝗘\n\n"
     valid_ids: list[str] = []
+    paid_ids: list[str] = []
+    free_ids: list[str] = []
     batch_meta: dict[str, dict] = {}
+
+    paid_lines: list[str] = []
+    free_lines: list[str] = []
 
     for ct in courses:
         ci = str(ct.get("id", "")).strip()
         if not ci:
             continue
         cn = str(ct.get("course_name", "Course"))
-        FFF += f"**`{ci}`   -   `{cn}`**\n\n"
+        raw_price = ct.get("price", "")
+        is_paid = _is_purchased_course(ct)
         valid_ids.append(ci)
         batch_meta[ci] = {
             "name": cn,
             "thumb": ct.get("course_thumbnail", ""),
             "start": ct.get("start_date", ""),
             "end": ct.get("end_date", ""),
-            "price": ct.get("price", ""),
+            "price": raw_price,
+            "is_paid": is_paid,
         }
+        if is_paid:
+            paid_ids.append(ci)
+            price_tag = f" (₹{raw_price})" if str(raw_price).strip() not in ("", "0", "None") else ""
+            paid_lines.append(f"• **`{ci}`** — `{cn}`{price_tag}")
+        else:
+            free_ids.append(ci)
+            free_lines.append(f"• **`{ci}`** — `{cn}`")
 
-    dl = f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅ for {app_name}\n{api_base}\n\n`{token}`\n{FFF}"
+    sections: list[str] = []
+    if paid_lines:
+        sections.append(
+            f"💳 **PURCHASED / PAID BATCHES ({len(paid_ids)})**\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(paid_lines)
+        )
+    if free_lines:
+        sections.append(
+            f"🆓 **FREE / WITHOUT-PURCHASE BATCHES ({len(free_ids)})**\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(free_lines)
+        )
+    FFF = "\n\n".join(sections) if sections else "No batches found."
+
+    dl = f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅ for {app_name}\n{api_base}\n\n`{token}`\n\n{FFF}"
     if len(FFF) <= 3500:
         await app.send_message(PREMIUM_LOGS, dl)
-        await message.reply_text(f"✅ **{app_name} Batches (`{len(valid_ids)}`)**\n\n{FFF}")
+        await message.reply_text(
+            f"✅ **{app_name}** — Total `{len(valid_ids)}` "
+            f"(💳 Paid: `{len(paid_ids)}` | 🆓 Free: `{len(free_ids)}`)\n\n{FFF}"
+        )
     else:
         plain_FFF = FFF.replace("**", "").replace("`", "")
         file_path = f"{app_name}_batches.txt"
         with open(file_path, "w", encoding="utf-8") as file:
-            file.write(f"Appx Login Success for {app_name}\n\nToken: {token}\n\n{plain_FFF}")
+            file.write(
+                f"Appx Login Success for {app_name}\n"
+                f"Purchased/Paid: {len(paid_ids)} | Free/Without-Purchase: {len(free_ids)}\n\n"
+                f"Token: {token}\n\n{plain_FFF}"
+            )
         await app.send_document(
             message.chat.id,
             document=file_path,
-            caption=f"✅ **{app_name}** — `{len(valid_ids)}` batches found! Pick Course IDs from this file.",
+            caption=(
+                f"✅ **{app_name}** — Total `{len(valid_ids)}` batches\n"
+                f"• 💳 Purchased/Paid: `{len(paid_ids)}`\n"
+                f"• 🆓 Free/Without-Purchase: `{len(free_ids)}`\n\n"
+                "Open this file to see Purchased & Free batches separated cleanly!"
+            ),
         )
         await app.send_document(PREMIUM_LOGS, document=file_path, caption="Too many batches.")
         try:
@@ -503,23 +561,27 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             pass
 
     # 4. Continuous Multi-Batch Extraction Loop (extract as many TXTs as needed on ONE login!)
-    all_ids_preview = "&".join(valid_ids)
-    preview_block = f"`{all_ids_preview}`" if len(all_ids_preview) <= 1500 else "Type **`all`** to extract all batches"
+    paid_preview = "&".join(paid_ids)
+    if paid_ids and len(paid_preview) <= 1200:
+        preview_block = f"💳 **Purchased IDs:** `{paid_preview}`"
+    else:
+        preview_block = f"💳 Paid: `{len(paid_ids)}` | 🆓 Free: `{len(free_ids)}`"
 
     first_round = True
     while True:
         if first_round:
             prompt_text = (
                 "📥 **Send Course ID(s) to extract `.txt`**\n"
-                "• Single: `123` | Multiple: `123&456` | All: `all`\n"
-                "• Send `/done` to finish | `/logout` to clear saved login\n\n"
+                "• Specific IDs: `123` or `123&456`\n"
+                "• Shortcuts: `paid` (purchased only) | `free` (without-purchase only) | `all`\n"
+                "• `/done` to finish | `/logout` to clear saved login\n\n"
                 f"{preview_block}"
             )
             first_round = False
         else:
             prompt_text = (
                 "🔁 **Want another `.txt` from this account?**\n"
-                "• Send next Course ID(s) (e.g. `123` or `123&456` or `all`)\n"
+                "• Send ID(s): `123` / `123&456` / `paid` / `free` / `all`\n"
                 "• Send `/done` to finish | `/logout` to switch account"
             )
 
@@ -538,11 +600,21 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
 
         if lower_choice == "all":
             batch_ids = list(valid_ids)
+        elif lower_choice in ("paid", "purchased", "buy"):
+            batch_ids = list(paid_ids)
+            if not batch_ids:
+                await message.reply_text("ℹ️ No purchased/paid batches found in this account. Try `free` or specific Course IDs.")
+                continue
+        elif lower_choice in ("free", "unpaid"):
+            batch_ids = list(free_ids)
+            if not batch_ids:
+                await message.reply_text("ℹ️ No free/without-purchase batches found in this account. Try `paid` or specific Course IDs.")
+                continue
         else:
             batch_ids = [b.strip() for b in choice.split("&") if b.strip() in valid_ids]
 
         if not batch_ids:
-            await message.reply_text("❌ **Invalid Course ID(s).** Send valid IDs from the batch list above, or `/done` to exit.")
+            await message.reply_text("❌ **Invalid Course ID(s).** Send valid IDs (`123`, `123&456`, `paid`, `free`, `all`), or `/done` to exit.")
             continue
 
         m1 = await message.reply_text(f"⏳ Processing `{len(batch_ids)}` batch(es)...")
