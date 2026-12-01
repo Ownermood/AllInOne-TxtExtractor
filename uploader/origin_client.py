@@ -271,9 +271,15 @@ class OriginClient:
         m = re.search(r'apkId\s*=\s*["\']([0-9a-fA-F]+)["\']', html_doc)
         if not m:
             raise RuntimeError("Unable to verify course access (apkId not found).")
-        key = bytes.fromhex(m.group(1)[32:])
+        hex_str = m.group(1)
+        key = bytes.fromhex(hex_str[32:]) if len(hex_str) >= 64 else bytes.fromhex(hex_str[:32])
+        iv_half = bytes.fromhex(hex_str[:32]) if len(hex_str) >= 32 else b""
+        full_bytes = bytes.fromhex(hex_str) if len(hex_str) % 2 == 0 else b""
         with self._auth_lock:
             self._apk_key_cache[cid] = key
+            if not hasattr(self, "_apk_meta_cache"):
+                self._apk_meta_cache = {}
+            self._apk_meta_cache[cid] = (iv_half, full_bytes)
         return key
 
     def _fetch_auth_token(self) -> str:
@@ -1416,45 +1422,167 @@ class OriginClient:
             return True
         return False
 
-    @staticmethod
-    def _candidate_keys_from_bytes(apk_key: bytes, f: bytes) -> list[bytes]:
+    @classmethod
+    def _extract_16b_key_variants(cls, blob: bytes) -> list[bytes]:
+        """Extract possible 16-byte AES-128 keys from a decrypted/decoded buffer."""
+        out: list[bytes] = []
+        if not blob:
+            return out
+        if len(blob) == 16:
+            out.append(blob)
+            return out
+        # Try PKCS7 unpad first
+        unpadded = cls._unpad_pkcs7(blob)
+        for view in (blob, unpadded):
+            if not view:
+                continue
+            if len(view) == 16:
+                out.append(view)
+            s = view.strip()
+            if len(s) == 32 and re.fullmatch(rb"[0-9a-fA-F]{32}", s):
+                try:
+                    out.append(bytes.fromhex(s.decode("ascii")))
+                except Exception:
+                    pass
+            elif len(s) in (22, 24) and re.fullmatch(rb"[A-Za-z0-9+/=_-]+", s):
+                try:
+                    dec = base64.b64decode(s + b"=" * ((4 - len(s) % 4) % 4))
+                    if len(dec) == 16:
+                        out.append(dec)
+                except Exception:
+                    pass
+        return out
+
+    @classmethod
+    def _candidate_keys_from_bytes(
+        cls,
+        apk_key: bytes,
+        f: bytes,
+        apk_iv: bytes = b"",
+        apk_full: bytes = b"",
+        _depth: int = 0,
+    ) -> list[bytes]:
         cands: list[bytes] = []
         if not f:
             return cands
         if len(f) == 16:
-            cands.append(f)
-            return cands
-        # 32-char ASCII hex key
+            return [f]
+
         stripped = f.strip()
-        if len(stripped) == 32 and re.fullmatch(rb"[0-9a-fA-F]{32}", stripped):
-            cands.append(bytes.fromhex(stripped.decode("ascii")))
-        # Standard Spayee 48-byte wrapped key
-        if len(f) >= 48 and apk_key and len(apk_key) in (16, 24, 32):
+
+        # 1. JSON-wrapped key response (e.g. {"key": "..."})
+        if _depth == 0 and stripped.startswith(b"{") and stripped.endswith(b"}"):
             try:
-                s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(f[0:16])
-                cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[32:48]))
-                cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[16:32]))
-                cands.append(s1)
+                obj = json.loads(stripped.decode("utf-8", "ignore"))
+                if isinstance(obj, dict):
+                    for kname in ("key", "data", "k", "aesKey", "secret"):
+                        val = obj.get(kname)
+                        if isinstance(val, str) and val.strip():
+                            cands.extend(
+                                cls._candidate_keys_from_bytes(
+                                    apk_key, val.strip().encode("utf-8"), apk_iv, apk_full, _depth + 1
+                                )
+                            )
             except Exception:
                 pass
+
+        # 2. ASCII hex key (32 / 64 / 96 / 128 hex chars -> 16 / 32 / 48 / 64 bytes)
+        if _depth < 2 and len(stripped) in (32, 64, 96, 128) and re.fullmatch(rb"[0-9a-fA-F]+", stripped):
             try:
-                cands.append(AES.new(apk_key, AES.MODE_CBC, f[16:32]).decrypt(f[32:48]))
+                hex_raw = bytes.fromhex(stripped.decode("ascii"))
+                cands.extend(cls._candidate_keys_from_bytes(apk_key, hex_raw, apk_iv, apk_full, _depth + 1))
             except Exception:
                 pass
+
+        # 3. Base64-encoded key (e.g. 64-byte Base64 of 48-byte Spayee key, or 24-byte Base64 of 16-byte key!)
+        if (
+            _depth < 2
+            and len(stripped) in (22, 24, 44, 64, 88)
+            and re.fullmatch(rb"[A-Za-z0-9+/=_-]+", stripped)
+        ):
             try:
-                cands.append(AES.new(apk_key, AES.MODE_ECB).decrypt(f[32:48]))
+                pad_s = stripped + b"=" * ((4 - len(stripped) % 4) % 4)
+                b64_raw = base64.b64decode(pad_s)
+                if len(b64_raw) in (16, 32, 48, 64) and b64_raw != f:
+                    cands.extend(cls._candidate_keys_from_bytes(apk_key, b64_raw, apk_iv, apk_full, _depth + 1))
             except Exception:
                 pass
-        elif len(f) >= 32 and apk_key and len(apk_key) in (16, 24, 32):
-            try:
-                s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(f[0:16])
-                cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[16:32]))
-                cands.append(s1)
-            except Exception:
-                pass
-        if len(f) >= 16:
-            cands.append(f[0:16])
-        # Deduplicate while preserving order
+
+        # 4. Binary Spayee / Graphy unwrapping (32B, 48B, and 64B keys)
+        master_keys = [k for k in (apk_key, apk_iv, apk_full) if k and len(k) in (16, 24, 32)]
+
+        for mk in master_keys:
+            # Standard 48-byte Spayee unwrap (on f[0:48] AND on f[16:64] for 64-byte keys)
+            offsets = [0]
+            if len(f) >= 64:
+                offsets.append(16)
+            for off in offsets:
+                if len(f) >= off + 48:
+                    chunk = f[off : off + 48]
+                    try:
+                        s1 = AES.new(mk, AES.MODE_ECB).decrypt(chunk[0:16])
+                        cands.append(AES.new(s1, AES.MODE_ECB).decrypt(chunk[32:48]))
+                        cands.append(AES.new(s1, AES.MODE_ECB).decrypt(chunk[16:32]))
+                        cands.append(AES.new(s1, AES.MODE_CBC, chunk[16:32]).decrypt(chunk[32:48]))
+                        cands.append(s1)
+                    except Exception:
+                        pass
+                    try:
+                        cands.append(AES.new(mk, AES.MODE_CBC, chunk[16:32]).decrypt(chunk[32:48]))
+                    except Exception:
+                        pass
+                    try:
+                        cands.append(AES.new(mk, AES.MODE_ECB).decrypt(chunk[32:48]))
+                    except Exception:
+                        pass
+
+            # 64-byte 4-block Spayee v2 / IV+CBC unwraps
+            if len(f) >= 64:
+                try:
+                    s1 = AES.new(mk, AES.MODE_ECB).decrypt(f[0:16])
+                    cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[48:64]))
+                    cands.append(AES.new(s1, AES.MODE_CBC, f[32:48]).decrypt(f[48:64]))
+                    cands.append(AES.new(mk, AES.MODE_CBC, f[32:48]).decrypt(f[48:64]))
+                    cands.append(AES.new(mk, AES.MODE_ECB).decrypt(f[48:64]))
+                except Exception:
+                    pass
+                # 16B IV + 48B CBC ciphertext (e.g. encrypted 32-char hex or 16-byte key)
+                try:
+                    dec_body = AES.new(mk, AES.MODE_CBC, f[0:16]).decrypt(f[16:64])
+                    cands.extend(cls._extract_16b_key_variants(dec_body))
+                    for pos in (0, 16, 32):
+                        cands.append(dec_body[pos : pos + 16])
+                except Exception:
+                    pass
+
+            # 32-byte Spayee unwrap
+            if 32 <= len(f) < 48:
+                try:
+                    s1 = AES.new(mk, AES.MODE_ECB).decrypt(f[0:16])
+                    cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[16:32]))
+                    cands.append(AES.new(mk, AES.MODE_CBC, f[0:16]).decrypt(f[16:32]))
+                    cands.append(s1)
+                except Exception:
+                    pass
+
+            # Full-buffer CBC / ECB decrypt (for block-aligned 32/48/64-byte keys)
+            if len(f) % 16 == 0 and len(f) in (32, 48, 64):
+                for test_iv in [b"\x00" * 16] + ([apk_iv] if len(apk_iv) == 16 else []):
+                    try:
+                        cands.extend(cls._extract_16b_key_variants(AES.new(mk, AES.MODE_CBC, test_iv).decrypt(f)))
+                    except Exception:
+                        pass
+                try:
+                    cands.extend(cls._extract_16b_key_variants(AES.new(mk, AES.MODE_ECB).decrypt(f)))
+                except Exception:
+                    pass
+
+        # 5. Raw 16-byte slices as final fallback
+        for pos in (0, 16, 32, 48):
+            if len(f) >= pos + 16:
+                cands.append(f[pos : pos + 16])
+
+        # Deduplicate while preserving priority order
         seen: set[bytes] = set()
         out: list[bytes] = []
         for k in cands:
@@ -1497,6 +1625,13 @@ class OriginClient:
                 except Exception:
                     return False
 
+        apk_iv, apk_full = b"", b""
+        meta_cache = getattr(self, "_apk_meta_cache", {})
+        if self.course_id and self.course_id in meta_cache:
+            apk_iv, apk_full = meta_cache[self.course_id]
+        elif meta_cache:
+            apk_iv, apk_full = next(iter(meta_cache.values()))
+
         raw_key_cache: dict[str, bytes] = {}
         key_cache: dict[str, list[bytes]] = {}
 
@@ -1506,7 +1641,7 @@ class OriginClient:
                 return key_cache[full_uri]
             f = self.fetch_bytes(full_uri, retries=4, timeout=25)
             raw_key_cache[full_uri] = f
-            cands = self._candidate_keys_from_bytes(apk_key, f)
+            cands = self._candidate_keys_from_bytes(apk_key, f, apk_iv=apk_iv, apk_full=apk_full)
             key_cache[full_uri] = cands
             return cands
 
@@ -1557,31 +1692,47 @@ class OriginClient:
 
         # Auto-validate decryption on segment 0 (and pick winning key candidate if multiple exist)
         verified_key: dict[str, Optional[bytes]] = {}
+        verified_iv: dict[str, Optional[bytes]] = {}
         first_seg_bytes: Optional[bytes] = None
         seg0_name, seg0_kuri, seg0_cands, seg0_iv = segs[0]
         seg0_raw = self.fetch_bytes(urllib.parse.urljoin(m3u8_url, seg0_name), retries=4, timeout=30)
 
         if seg0_cands:
             iv0 = seg0_iv if seg0_iv else media_seq.to_bytes(16, "big")
+            raw_k = raw_key_cache.get(seg0_kuri or "", b"")
+            test_ivs = [iv0, b"\x00" * 16]
+            if len(apk_iv) == 16 and apk_iv not in test_ivs:
+                test_ivs.append(apk_iv)
+            if len(raw_k) >= 64:
+                for slice_iv in (raw_k[0:16], raw_k[48:64]):
+                    if slice_iv not in test_ivs:
+                        test_ivs.append(slice_iv)
             # 1. Check if segment is already plaintext media
             if self._is_valid_media_segment(seg0_raw):
                 verified_key[seg0_kuri or ""] = None
                 first_seg_bytes = seg0_raw
             else:
-                # 2. Try every candidate key (and also IV=0 fallback)
+                # 2. Try every candidate key & IV combination
                 matched = False
                 for cand_k in seg0_cands:
                     if len(seg0_raw) % 16 == 0:
-                        for test_iv in (iv0, b"\x00" * 16):
+                        for test_iv in test_ivs:
                             dec = self._unpad_pkcs7(AES.new(cand_k, AES.MODE_CBC, test_iv).decrypt(seg0_raw))
                             if self._is_valid_media_segment(dec):
                                 verified_key[seg0_kuri or ""] = cand_k
+                                if test_iv != iv0:
+                                    verified_iv[seg0_kuri or ""] = test_iv
                                 first_seg_bytes = dec
                                 matched = True
                                 break
                     if matched:
                         break
                 if not matched:
+                    is_ascii = all(32 <= b < 127 or b in (9, 10, 13) for b in raw_k[:64]) if raw_k else False
+                    self._last_key_diag = (
+                        f"key_len={len(raw_k)}, ascii={is_ascii}, cands={len(seg0_cands)}, "
+                        f"seg0_len={len(seg0_raw)}, head={raw_k[:8].hex()}"
+                    )
                     # Keep primary candidate as best-effort (will trigger direct FFmpeg/yt-dlp fallback if invalid)
                     verified_key[seg0_kuri or ""] = seg0_cands[0]
                     if len(seg0_raw) % 16 == 0:
@@ -1610,7 +1761,7 @@ class OriginClient:
             elif cands:
                 k = cands[0]
             if k and len(raw) % 16 == 0:
-                seg_iv = iv if iv else (media_seq + i).to_bytes(16, "big")
+                seg_iv = verified_iv.get(kuri or "") or (iv if iv else (media_seq + i).to_bytes(16, "big"))
                 clean = self._unpad_pkcs7(AES.new(k, AES.MODE_CBC, seg_iv).decrypt(raw))
             else:
                 clean = raw
@@ -1807,7 +1958,9 @@ class OriginClient:
                     last_ff_err = (res.stderr or b"").decode("utf-8", "ignore").strip()[-240:] or last_ff_err
 
             if not merged_ok:
-                raise RuntimeError(f"Stream download/merge failed: {last_ff_err or 'invalid stream data'}")
+                diag = getattr(self, "_last_key_diag", "")
+                extra = f" [{diag}]" if diag else ""
+                raise RuntimeError(f"Stream download/merge failed: {last_ff_err or 'invalid stream data'}{extra}")
         finally:
             for tmp in (v_ts, a_ts):
                 if os.path.exists(tmp):
