@@ -19,32 +19,36 @@ START_TXT = """
 """
 
 EXTRACTORS_HUB_TXT = """
-📥 **TXT EXTRACTORS HUB**
+🔑 **LOGIN TXT EXTRACTORS**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Choose a category below to extract `.txt` batch links with one tap:</blockquote>
+<blockquote>Login once (Mobile OTP / ID*Password / Token) — your session auto-saves so you can extract unlimited `.txt` files without re-logging in!</blockquote>
 
 • **🔥 Popular Apps** — AppX, PW, Classplus, CW, Adda, StudyIQ, KD, Utkarsh, Khan, Exampur, MyPathshala
-• **📚 49 Coaching Apps (A–Z)** — RWA, Parmar SSC, RG Vikramjeet, Winners, Ocean, E1, Vidya Bihar, MD Classes, Sahil Sir, Khan, YesOfficer, Study Mantra & 35+ more!
-• **🔓 Without Login** — PW Free, AppX Free, Classplus Free
-• **📓 AppX Full Directory** — Browse 1,000+ AppX coaching institutes A–Z
+• **📚 49 Coaching Apps (A–Z)** — YesOfficer, RWA, Parmar SSC, RG Vikramjeet, Winners, Ocean, E1, Vidya Bihar & 40+ more
+• **🔮 AppX v1–v4 & OTP** — Direct engine picker + OTP login
+• **📓 AppX 1000+ Directory** — Browse all AppX institutes A–Z
 """
 
 POPULAR_APPS_TXT = """
-🔥 **POPULAR EXTRACTORS**
+🔥 **POPULAR LOGIN EXTRACTORS**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Tap any major platform below to start extracting immediately:</blockquote>
+<blockquote>Tap any platform below to login (or auto-resume saved session) and extract `.txt`:</blockquote>
 """
 
 COACHING_APPS_TXT = """
-📚 **ALL COACHING APPS (A–Z | Page {}/{})**
+📚 **49 COACHING APPS — LOGIN MODE (A–Z | Page {}/{})**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>49 curated coaching apps with pre-configured APIs — tap any app to extract `.txt` immediately:</blockquote>
+<blockquote>Tap any coaching app below — supports Mobile OTP, ID*Password, Direct Token & Auto-Saved Sessions:</blockquote>
 """
 
 WITHOUT_LOGIN_TXT = """
-🔓 **WITHOUT-LOGIN EXTRACTORS**
+🔓 **WITHOUT-LOGIN TXT EXTRACTORS**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Extract batches without login credentials (Admin / Premium access):</blockquote>
+<blockquote>Extract course `.txt` files without entering your mobile number or password (Admin / Premium access):</blockquote>
+
+• **⚡ Physics Wallah (No Login)**
+• **🔮 AppX (No Login)**
+• **🎯 ClassPlus (No Login)**
 """
 
 APPX_VERSION_TXT = """

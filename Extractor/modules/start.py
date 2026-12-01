@@ -58,25 +58,26 @@ def _is_admin(user_id: int) -> bool:
 # ── Pre-built Modern Inline Keyboards ─────────────────────────────────────────
 MAIN_MENU_KB = InlineKeyboardMarkup([
     [
-        InlineKeyboardButton("📥 TXT Extractors", callback_data="modes_"),
-        InlineKeyboardButton("🎬 TXT Uploader", callback_data="menu_uploader_"),
+        InlineKeyboardButton("🔑 Login TXT Extractors", callback_data="modes_"),
+        InlineKeyboardButton("🔓 Without-Login TXT", callback_data="custom_"),
     ],
     [
+        InlineKeyboardButton("🎬 TXT Uploader & DRM", callback_data="menu_uploader_"),
         InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
+    ],
+    [
         InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
-    ],
-    [
         InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
+    ],
+    [
         InlineKeyboardButton("⚙️ Uploader Settings", callback_data="setttings"),
-    ],
-    [
         InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
-        InlineKeyboardButton("📓 AppX A–Z List", callback_data="appxlist"),
     ],
     [
+        InlineKeyboardButton("📓 AppX 1000+ List", callback_data="appxlist"),
         InlineKeyboardButton("👑 Admin Panel", callback_data="menu_admin_"),
-        InlineKeyboardButton("📖 All Commands", callback_data="menu_az_"),
     ],
+    [InlineKeyboardButton("📖 All Commands (A–Z)", callback_data="menu_az_")],
 ])
 
 # ── 49 Curated Coaching Apps (A–Z, merged from TXT-EXTRACTOR-main) ────────────
@@ -183,14 +184,17 @@ EXTRACTORS_HUB_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("📚 49 Coaching Apps (A–Z)", callback_data="cpage_0"),
     ],
     [
-        InlineKeyboardButton("🔮 AppX Versions (v1–v4)", callback_data="menu_appx_"),
-        InlineKeyboardButton("🔓 Without Login", callback_data="custom_"),
+        InlineKeyboardButton("🔮 AppX v1–v4 & OTP", callback_data="menu_appx_"),
+        InlineKeyboardButton("📓 AppX 1000+ Directory", callback_data="appxlist"),
     ],
     [
         InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
-        InlineKeyboardButton("📓 AppX 1000+ Directory", callback_data="appxlist"),
+        InlineKeyboardButton("🧹 Clear Saved Logins", callback_data="cmd_appx_logout_"),
     ],
-    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+    [
+        InlineKeyboardButton("🔓 Without-Login Mode", callback_data="custom_"),
+        InlineKeyboardButton("🏠 Main Menu", callback_data="home_"),
+    ],
 ])
 
 POPULAR_APPS_KB = InlineKeyboardMarkup([
@@ -219,7 +223,7 @@ POPULAR_APPS_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("📖 My Pathshala", callback_data="my_pathshala_"),
     ],
     [
-        InlineKeyboardButton("⬅️ Hub", callback_data="modes_"),
+        InlineKeyboardButton("⬅️ Login Hub", callback_data="modes_"),
         InlineKeyboardButton("📚 49 Coaching Apps ➡️", callback_data="cpage_0"),
     ],
 ])
@@ -240,20 +244,19 @@ APPX_VERSIONS_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("📓 AppX A–Z List", callback_data="appxlist"),
     ],
     [
-        InlineKeyboardButton("⬅️ Hub", callback_data="modes_"),
+        InlineKeyboardButton("⬅️ Login Hub", callback_data="modes_"),
         InlineKeyboardButton("🏠 Home", callback_data="home_"),
     ],
 ])
 
 WITHOUT_LOGIN_KB = InlineKeyboardMarkup([
+    [InlineKeyboardButton("⚡ Physics Wallah (No Login)", callback_data="pwwp")],
+    [InlineKeyboardButton("🔮 AppX (No Login)", callback_data="appxwp")],
+    [InlineKeyboardButton("🎯 ClassPlus (No Login)", callback_data="cpwp")],
+    [InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_")],
     [
-        InlineKeyboardButton("⚡ PW Free", callback_data="pwwp"),
-        InlineKeyboardButton("🔮 AppX Free", callback_data="appxwp"),
-    ],
-    [InlineKeyboardButton("🎯 ClassPlus Free", callback_data="cpwp")],
-    [
-        InlineKeyboardButton("⬅️ Hub", callback_data="modes_"),
-        InlineKeyboardButton("🏠 Home", callback_data="home_"),
+        InlineKeyboardButton("🔑 Login Mode", callback_data="modes_"),
+        InlineKeyboardButton("🏠 Main Menu", callback_data="home_"),
     ],
 ])
 
@@ -773,6 +776,9 @@ async def handle_callback(client: Client, query: CallbackQuery):
             return
         from Extractor.modules.utils_cmd import restart_handler
         await restart_handler(client, msg)
+    elif data == "cmd_appx_logout_":
+        from Extractor.modules.appex_v3 import appx_logout_cmd
+        await appx_logout_cmd(client, msg)
     elif data == "close_data":
         try:
             await msg.delete()
