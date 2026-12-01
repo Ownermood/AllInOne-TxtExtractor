@@ -115,6 +115,14 @@ def build_settings_text() -> str:
     )
 
 
+async def _safe_answer(query, text: str = "", show_alert: bool = False) -> None:
+    """Acknowledge callback query safely (ignores expired QUERY_ID_INVALID after mobile reconnects)."""
+    try:
+        await _safe_answer(query, text, show_alert=show_alert)
+    except Exception:
+        pass
+
+
 async def _edit_or_reply(cb: CallbackQuery, text: str, reply_markup=None):
     try:
         if cb.message.photo:
@@ -133,13 +141,13 @@ async def settings_command(_: Client, m: Message):
 
 @app.on_callback_query(filters.regex("^setttings$"), group=-1)
 async def settings_callback(_: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
 
 @app.on_callback_query(filters.regex("^thummbnail_command$"), group=-1)
 async def thumbnail_menu_cb(_: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton("🎬 Video Thumbnail", callback_data="viideo_thumbnail_command")],
         [InlineKeyboardButton("📄 PDF Thumbnail", callback_data="pddf_thumbnail_command")],
@@ -150,7 +158,7 @@ async def thumbnail_menu_cb(_: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^wattermark_command$"), group=-1)
 async def watermark_menu_cb(_: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton("🎬 Video Watermark", callback_data="video_watermark_command")],
         [InlineKeyboardButton("📄 PDF Watermark", callback_data="pdf_watermark_command")],
@@ -161,7 +169,7 @@ async def watermark_menu_cb(_: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^set_token_command$"), group=-1)
 async def token_menu_cb(_: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     kb = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("📘 Classplus Token", callback_data="cp_token_command"),
@@ -175,7 +183,7 @@ async def token_menu_cb(_: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^quality_command$"), group=-1)
 async def quality_menu_cb(_: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     kb = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("144p", callback_data="quality_144"),
@@ -209,13 +217,13 @@ async def set_quality_cb(_: Client, cb: CallbackQuery):
         up_globals.raw_text2 = raw_q
         up_globals.quality = label
         up_globals.res = res
-    await cb.answer(f"✅ Quality set to {label}", show_alert=True)
+    await _safe_answer(cb, f"✅ Quality set to {label}", show_alert=True)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
 
 @app.on_callback_query(filters.regex("^caption_style_command$"), group=-1)
 async def caption_style_cb(client: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     prompt = await cb.message.reply_text(
         "📝 Send caption style code: `/cc1`, `/cc2`, `/cc3`, `/cc4`, `/cc5`, or `/d` for default."
     )
@@ -228,7 +236,7 @@ async def caption_style_cb(client: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^file_name_command$"), group=-1)
 async def filename_suffix_cb(client: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     prompt = await cb.message.reply_text(
         "🏷️ Send custom filename suffix text (or send `/d` to reset to default):"
     )
@@ -241,7 +249,7 @@ async def filename_suffix_cb(client: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^viideo_thumbnail_command$"), group=-1)
 async def video_thumb_cb(client: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     prompt = await cb.message.reply_text(
         "🖼️ Send a **Thumbnail Image URL**, or upload a photo, or send `/d` for default:"
     )
@@ -258,12 +266,12 @@ async def video_thumb_cb(client: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^pddf_thumbnail_command$"), group=-1)
 async def pdf_thumb_cb(_: Client, cb: CallbackQuery):
-    await cb.answer("PDF thumbnail uses the active video/custom thumbnail.", show_alert=True)
+    await _safe_answer(cb, "PDF thumbnail uses the active video/custom thumbnail.", show_alert=True)
 
 
 @app.on_callback_query(filters.regex("^add_credit_command$"), group=-1)
 async def add_credit_cb(client: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     prompt = await cb.message.reply_text(
         "✨ Send your **Credit Name** (or `Name | https://t.me/channel` to set both name & link):"
     )
@@ -281,7 +289,7 @@ async def add_credit_cb(client: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^(cp|pw|cw)_token_command$"), group=-1)
 async def set_platform_token_cb(client: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     platform = cb.data.split("_")[0].upper()
     prompt = await cb.message.reply_text(f"🔑 Send your **{platform} Access Token**:")
     reply: Message = await client.listen(cb.message.chat.id)
@@ -302,7 +310,7 @@ async def set_platform_token_cb(client: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^video_watermark_command$"), group=-1)
 async def video_watermark_cb(client: Client, cb: CallbackQuery):
-    await cb.answer()
+    await _safe_answer(cb)
     prompt = await cb.message.reply_text(
         "💧 Send your **Video Watermark Text** (or `/d` to disable watermark):"
     )
@@ -315,7 +323,7 @@ async def video_watermark_cb(client: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^pdf_watermark_command$"), group=-1)
 async def pdf_watermark_cb(_: Client, cb: CallbackQuery):
-    await cb.answer("PDF watermark uses your active watermark text setting.", show_alert=True)
+    await _safe_answer(cb, "PDF watermark uses your active watermark text setting.", show_alert=True)
 
 
 @app.on_callback_query(filters.regex("^topic_command$"), group=-1)
@@ -325,7 +333,7 @@ async def topic_toggle_cb(_: Client, cb: CallbackQuery):
         state = "Enabled ✅" if up_globals.topic == "/yes" else "Disabled ❌"
     else:
         state = "Unavailable"
-    await cb.answer(f"Auto Topic Mode: {state}", show_alert=True)
+    await _safe_answer(cb, f"Auto Topic Mode: {state}", show_alert=True)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
 
@@ -342,7 +350,7 @@ async def reset_settings_cb(_: Client, cb: CallbackQuery):
         up_globals.quality = "480p"
         up_globals.res = "854x480"
         up_globals.topic = "/yes"
-    await cb.answer("🔄 Uploader settings reset to defaults!", show_alert=True)
+    await _safe_answer(cb, "🔄 Uploader settings reset to defaults!", show_alert=True)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
 

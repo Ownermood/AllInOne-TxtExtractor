@@ -389,6 +389,14 @@ def _build_appx_page_kb(letter: str, page: int = 0) -> tuple[InlineKeyboardMarku
     return InlineKeyboardMarkup(rows), total_pages, len(entries)
 
 
+async def _safe_answer(query, text: str = "", show_alert: bool = False) -> None:
+    """Acknowledge callback query safely (ignores expired QUERY_ID_INVALID after mobile reconnects)."""
+    try:
+        await _safe_answer(query, text, show_alert=show_alert)
+    except Exception:
+        pass
+
+
 async def _smart_edit(query: CallbackQuery, text: str, reply_markup=None) -> None:
     """Fast, safe message edit supporting both text and photo messages."""
     try:
@@ -428,7 +436,7 @@ async def start_command(client: Client, message):
 # ── Fast Dedicated AppX A–Z & Without-Login Handlers ──────────────────────────
 @app.on_callback_query(filters.regex("^appxlist$"))
 async def cb_appxlist(_: Client, query: CallbackQuery):
-    await query.answer()
+    await _safe_answer(query)
     _load_appx_cache()
     total = len(_APPX_LIST)
     await _smart_edit(
@@ -445,9 +453,9 @@ async def cb_alpha(_: Client, query: CallbackQuery):
     letter = query.data.split("_", 1)[1]
     kb, total_pages, count = _build_appx_page_kb(letter, 0)
     if count == 0:
-        await query.answer(f"No apps found starting with {letter}", show_alert=True)
+        await _safe_answer(query, f"No apps found starting with {letter}", show_alert=True)
         return
-    await query.answer()
+    await _safe_answer(query)
     await _smart_edit(
         query,
         f"📓 **AppX Apps — Letter `{letter}`** (`{count}` apps | Page 1/{total_pages})",
@@ -459,7 +467,7 @@ async def cb_alpha(_: Client, query: CallbackQuery):
 async def cb_alpha_page(_: Client, query: CallbackQuery):
     _, letter, page_s = query.data.split("_", 2)
     page = int(page_s)
-    await query.answer()
+    await _safe_answer(query)
     kb, total_pages, count = _build_appx_page_kb(letter, page)
     await _smart_edit(
         query,
@@ -472,12 +480,12 @@ async def cb_alpha_page(_: Client, query: CallbackQuery):
 async def cb_appx_item(client: Client, query: CallbackQuery):
     idx = int(query.data.split("_", 1)[1])
     if idx < 0 or idx >= len(_APPX_LIST):
-        await query.answer("App entry expired. Please reopen list.", show_alert=True)
+        await _safe_answer(query, "App entry expired. Please reopen list.", show_alert=True)
         return
     item = _APPX_LIST[idx]
     name = item.get("name", "AppX")
     api = str(item.get("api", "")).replace("https://", "").replace("http://", "").strip("/")
-    await query.answer(f"Launching {name}...")
+    await _safe_answer(query, f"Launching {name}...")
     from Extractor.modules.appex_v3 import appex_v3_txt
     await appex_v3_txt(client, query.message, api, name)
 
@@ -490,7 +498,7 @@ async def cb_without_login(client: Client, query: CallbackQuery):
         if denied == 1:
             return
     else:
-        await query.answer("Launching Without-Login extractor...")
+        await _safe_answer(query, "Launching Without-Login extractor...")
 
     if query.data == "pwwp":
         from Extractor.modules.freepw import process_pwwp
@@ -506,7 +514,7 @@ async def cb_without_login(client: Client, query: CallbackQuery):
 @app.on_callback_query(filters.regex(r"^cpage_\d+$"))
 async def cb_curated_page(_: Client, query: CallbackQuery):
     page = int(query.data.split("_", 1)[1]) % _CURATED_TOTAL_PAGES
-    await query.answer()
+    await _safe_answer(query)
     await _smart_edit(
         query,
         script.COACHING_APPS_TXT.format(page + 1, _CURATED_TOTAL_PAGES),
@@ -518,10 +526,10 @@ async def cb_curated_page(_: Client, query: CallbackQuery):
 async def cb_curated_app(client: Client, query: CallbackQuery):
     idx = int(query.data.split("_", 1)[1])
     if idx < 0 or idx >= len(CURATED_COACHING_APPS):
-        await query.answer("App not found.", show_alert=True)
+        await _safe_answer(query, "App not found.", show_alert=True)
         return
     name, api, version = CURATED_COACHING_APPS[idx]
-    await query.answer(f"Launching {name}...")
+    await _safe_answer(query, f"Launching {name}...")
     if version == "v2":
         from Extractor.modules.appex_v2 import appex_v2_txt
         await appex_v2_txt(client, query.message, api, name)
@@ -532,7 +540,7 @@ async def cb_curated_app(client: Client, query: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^ignore$"))
 async def cb_ignore(_: Client, query: CallbackQuery):
-    await query.answer()
+    await _safe_answer(query)
 
 
 # ── Unified Fast Callback Router (Excludes Origin & Uploader Settings) ────────
@@ -567,14 +575,14 @@ async def handle_callback(client: Client, query: CallbackQuery):
 
     # 1. Home dashboard
     if data == "home_":
-        await query.answer()
+        await _safe_answer(query)
         role = "Admin 👑" if _is_admin(uid) else "Member ✨"
         await _smart_edit(query, script.START_TXT.format(query.from_user.mention, role), reply_markup=MAIN_MENU_KB)
         return
 
     # 2. Instant O(1) static sub-menus
     if data in _MENU_ROUTES:
-        await query.answer()
+        await _safe_answer(query)
         text, kb = _MENU_ROUTES[data]
         await _smart_edit(query, text, reply_markup=kb)
         return
@@ -582,30 +590,30 @@ async def handle_callback(client: Client, query: CallbackQuery):
     # 3. Admin-gated panels
     if data == "menu_admin_":
         if not _is_admin(uid):
-            await query.answer("🔒 Admin / Owner only panel!", show_alert=True)
+            await _safe_answer(query, "🔒 Admin / Owner only panel!", show_alert=True)
             return
-        await query.answer()
+        await _safe_answer(query)
         await _smart_edit(query, script.ADMIN_MENU_TXT, reply_markup=ADMIN_MENU_KB)
         return
 
     if data == "menu_broadcast_":
         if not _is_admin(uid):
-            await query.answer("🔒 Admin only!", show_alert=True)
+            await _safe_answer(query, "🔒 Admin only!", show_alert=True)
             return
-        await query.answer()
+        await _safe_answer(query)
         await _smart_edit(query, script.BROADCAST_GUIDE_TXT, reply_markup=ADMIN_BACK_KB)
         return
 
     if data == "menu_usermgmt_":
         if not _is_admin(uid):
-            await query.answer("🔒 Admin only!", show_alert=True)
+            await _safe_answer(query, "🔒 Admin only!", show_alert=True)
             return
-        await query.answer()
+        await _safe_answer(query)
         await _smart_edit(query, script.USER_MGMT_GUIDE_TXT, reply_markup=ADMIN_BACK_KB)
         return
 
     # Always acknowledge click immediately for instant UI responsiveness
-    await query.answer()
+    await _safe_answer(query)
 
     # 4. Popular App Extractors (Page 1)
     if data == "appx_":
