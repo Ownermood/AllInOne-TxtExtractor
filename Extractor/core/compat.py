@@ -73,6 +73,32 @@ def install_pyrofork_pyromod_guard() -> bool:
 
 USING_NATIVE_PYROFORK_LISTEN = install_pyrofork_pyromod_guard()
 
+
+def install_safe_callback_answer() -> None:
+    """Wrap CallbackQuery.answer globally so expired QUERY_ID_INVALID after mobile reconnects never crashes handlers."""
+    try:
+        from pyrogram.types import CallbackQuery
+
+        orig_answer = getattr(CallbackQuery, "answer", None)
+        if orig_answer is None or getattr(orig_answer, "_safe_wrapped", False):
+            return
+
+        async def _safe_cb_answer(self, *args, **kwargs):
+            try:
+                return await orig_answer(self, *args, **kwargs)
+            except Exception as exc:
+                if "QUERY_ID_INVALID" in str(exc) or exc.__class__.__name__ == "QueryIdInvalid":
+                    return None
+                raise
+
+        _safe_cb_answer._safe_wrapped = True
+        CallbackQuery.answer = _safe_cb_answer
+    except Exception:
+        pass
+
+
+install_safe_callback_answer()
+
 # 3. Optional tgcrypto fallback (avoids ModuleNotFoundError on Termux / Python 3.14)
 try:
     import tgcrypto  # noqa: F401
