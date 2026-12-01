@@ -99,6 +99,41 @@ def install_safe_callback_answer() -> None:
 
 install_safe_callback_answer()
 
+
+def install_safe_log_channel_guard() -> None:
+    """Safely no-op send_* calls when chat_id is 0/empty (optional log channels disabled)."""
+    try:
+        from pyrogram import Client as _PyroClient
+
+        for method_name in (
+            "send_message",
+            "send_document",
+            "send_photo",
+            "send_video",
+            "copy_message",
+            "forward_messages",
+        ):
+            orig = getattr(_PyroClient, method_name, None)
+            if orig is None or getattr(orig, "_safe_chat_wrapped", False):
+                continue
+
+            def _make_wrapper(fn):
+                async def _wrapped(self, *args, **kwargs):
+                    cid = args[0] if args else kwargs.get("chat_id")
+                    if cid in (0, "0", None, ""):
+                        return None
+                    return await fn(self, *args, **kwargs)
+
+                _wrapped._safe_chat_wrapped = True
+                return _wrapped
+
+            setattr(_PyroClient, method_name, _make_wrapper(orig))
+    except Exception:
+        pass
+
+
+install_safe_log_channel_guard()
+
 # 3. Optional tgcrypto fallback (avoids ModuleNotFoundError on Termux / Python 3.14)
 try:
     import tgcrypto  # noqa: F401
