@@ -295,7 +295,7 @@ async def appex_v5_txt(app, message, api, name):
             valid_ids.append(ci)
     else:
         try:
-            async with session.get(f"{api_base}/get/mycoursev2?userid={userid}", headers=hdr1) as res1:
+            async with aiohttp.ClientSession() as session, session.get(f"{api_base}/get/mycoursev2?userid={userid}", headers=hdr1) as res1:
                 j1 = await res1.json()
 
                 FFF = "COURSE-ID  -  COURSE NAME\n\n"
@@ -313,9 +313,8 @@ async def appex_v5_txt(app, message, api, name):
                     	FFF += f"**{i}   -   {cn}**\n\n"
                     	valid_ids.append(i)
                 else:
-                	
-                	await message.reply_text("No course found in ID")
-                return
+                    await message.reply_text("No course found in ID")
+                    return
         except json.JSONDecodeError as e:
             print(f"JSON decode error: {str(e)}")
             return await message.reply_text("Error decoding response from server. Please try again later.")

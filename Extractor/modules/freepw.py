@@ -13,6 +13,10 @@ from config import  PREMIUM_LOGS
 from pyrogram import Client, filters, idle
 from pyrogram.types import Message
 #from pyrogram.errors import ListenerTimeout
+try:
+    from pyrogram.errors import ListenerTimeout
+except ImportError:
+    from asyncio import TimeoutError as ListenerTimeout
 from subprocess import getstatusoutput
 import config
 from datetime import datetime

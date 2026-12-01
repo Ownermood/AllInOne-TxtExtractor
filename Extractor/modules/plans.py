@@ -2,14 +2,14 @@ from datetime import timedelta
 import pytz
 import datetime, time
 from Extractor import app
-from config import  PREMIUM_LOGS, OWNER_ID
+from config import  PREMIUM_LOGS, OWNER_ID, SUDO_USERS
 from Extractor.core.func import get_seconds
 from Extractor.core.mongo import plans_db  
 from pyrogram import filters 
 from pyrogram.errors.exceptions.bad_request_400 import MessageTooLong
 
 
-@app.on_message(filters.command("remove_premium") )
+@app.on_message(filters.command("remove_premium") & filters.user(SUDO_USERS))
 async def remove_premium(client, message):
     if len(message.command) == 2:
         user_id = int(message.command[1])  
@@ -56,7 +56,7 @@ async def myplan(client, message):
         
 
 
-@app.on_message(filters.command("chk_premium"))
+@app.on_message(filters.command("chk_premium") & filters.user(SUDO_USERS))
 async def get_premium(client, message):
     if len(message.command) == 2:
         user_id = int(message.command[1])
@@ -84,7 +84,7 @@ async def get_premium(client, message):
         await message.reply_text("ᴜꜱᴀɢᴇ : /chk_premium user_id")
 
 
-@app.on_message(filters.command("add_premium"))
+@app.on_message(filters.command("add_premium") & filters.user(SUDO_USERS))
 async def give_premium_cmd_handler(client, message):
     if len(message.command) == 4:
         time_zone = datetime.datetime.now(pytz.timezone("Asia/Kolkata"))
@@ -113,16 +113,17 @@ async def give_premium_cmd_handler(client, message):
 
 
 
-@app.on_message(filters.command("premium_users"))
+@app.on_message(filters.command("premium_users") & filters.user(SUDO_USERS))
 async def premium_user(client, message):
     aa = await message.reply_text("<i>ꜰᴇᴛᴄʜɪɴɢ...</i>")
     new = f"⚜️ ᴘʀᴇᴍɪᴜᴍ ᴜꜱᴇʀꜱ ʟɪꜱᴛ :\n\n"
     user_count = 1
-    users = await db.get_all_users()
-    async for user in users:
-        data = await db.get_user(user['id'])
-        if data and data.get("expiry_time"):
-            expiry = data.get("expiry_time") 
+    users = await plans_db.premium_users()
+    for uid in users:
+        user = {"id": uid}
+        data = await plans_db.check_premium(uid)
+        if data and data.get("expire_date"):
+            expiry = data.get("expire_date") 
             expiry_ist = expiry.astimezone(pytz.timezone("Asia/Kolkata"))
             expiry_str_in_ist = expiry.astimezone(pytz.timezone("Asia/Kolkata")).strftime("%d-%m-%Y\n⏱️ ᴇxᴘɪʀʏ ᴛɪᴍᴇ : %I:%M:%S %p")            
             current_time = datetime.datetime.now(pytz.timezone("Asia/Kolkata"))

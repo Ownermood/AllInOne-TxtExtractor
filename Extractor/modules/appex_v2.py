@@ -213,7 +213,7 @@ async def appex_v2_txt(app, message, api, name):
             document=file_path,
             caption="Too much batches so select batch id  from txt "
             )
-            await app.send_document(PREMIUM_LOGS, document=filepath , caption=  "Many Batch Found" )
+            await app.send_document(PREMIUM_LOGS, document=file_path , caption=  "Many Batch Found" )
             editable1 = None
         input2 = await app.ask(message.chat.id, text="**Now send the Course ID to Download**")
         raw_text2 = input2.text
@@ -222,10 +222,10 @@ async def appex_v2_txt(app, message, api, name):
             await input2.delete(True)
             if editable1:
                 await editable1.delete(True)
-                return
-            if editable1:
-                await editable1.delete(True)
-                await input2.delete(True)
+            return
+        if editable1:
+            await editable1.delete(True)
+        await input2.delete(True)
         await message.reply_text("wait extracting your batch")
         start_time = time.time()
         
@@ -235,6 +235,7 @@ async def appex_v2_txt(app, message, api, name):
             return await message.reply_text("No data found in the response. Try switching to v3 and retry.")
         
         course_name = next((ct.get("course_name") for item in j1["data"] for ct in item["coursedt"] if ct.get("id") == raw_text2), "Course")
+        cp = next((ct.get("course_thumbnail") for item in j1["data"] for ct in item["coursedt"] if ct.get("id") == raw_text2), "N/A")
         sanitized_course_name = "".join(c if c.isalnum() else "_" for c in course_name)
         filename = f"{sanitized_course_name}.txt"
 

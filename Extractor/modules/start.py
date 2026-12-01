@@ -56,29 +56,36 @@ def _is_admin(user_id: int) -> bool:
 
 
 # ── Pre-built Modern Inline Keyboards ─────────────────────────────────────────
-MAIN_MENU_KB = InlineKeyboardMarkup([
+_MAIN_MENU_ROWS = [
     [
-        InlineKeyboardButton("🔑 Login TXT Extractors", callback_data="modes_"),
-        InlineKeyboardButton("🔓 Without-Login TXT", callback_data="custom_"),
+        InlineKeyboardButton("🔑 Login Extractors", callback_data="modes_"),
+        InlineKeyboardButton("🔓 No-Login Extractors", callback_data="custom_"),
+    ],
+    [
+        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
+        InlineKeyboardButton("📓 AppX 1000+ List", callback_data="appxlist"),
     ],
     [
         InlineKeyboardButton("🎬 TXT Uploader & DRM", callback_data="menu_uploader_"),
-        InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
-    ],
-    [
-        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
-        InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
-    ],
-    [
         InlineKeyboardButton("⚙️ Uploader Settings", callback_data="setttings"),
-        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
     ],
     [
-        InlineKeyboardButton("📓 AppX 1000+ List", callback_data="appxlist"),
-        InlineKeyboardButton("👑 Admin Panel", callback_data="menu_admin_"),
+        InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
+        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
     ],
-    [InlineKeyboardButton("📖 All Commands (A–Z)", callback_data="menu_az_")],
-])
+    [
+        InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
+        InlineKeyboardButton("📖 All Commands (A–Z)", callback_data="menu_az_"),
+    ],
+]
+MAIN_MENU_KB = InlineKeyboardMarkup(_MAIN_MENU_ROWS)
+MAIN_MENU_ADMIN_KB = InlineKeyboardMarkup(
+    _MAIN_MENU_ROWS + [[InlineKeyboardButton("👑 Admin Panel", callback_data="menu_admin_")]]
+)
+
+
+def _main_kb(user_id: int) -> InlineKeyboardMarkup:
+    return MAIN_MENU_ADMIN_KB if _is_admin(user_id) else MAIN_MENU_KB
 
 # ── 49 Curated Coaching Apps (A–Z, merged from TXT-EXTRACTOR-main) ────────────
 # Format: (Display Label, API Host, Engine Version)
@@ -429,11 +436,11 @@ async def start_command(client: Client, message):
     # Instant rich text response by default (avoids slow external image fetches)
     if config.BOT_PHOTO_URL:
         try:
-            await message.reply_photo(photo=config.BOT_PHOTO_URL, caption=text, reply_markup=MAIN_MENU_KB)
+            await message.reply_photo(photo=config.BOT_PHOTO_URL, caption=text, reply_markup=_main_kb(uid))
             return
         except Exception:
             pass
-    await message.reply_text(text, reply_markup=MAIN_MENU_KB, disable_web_page_preview=True)
+    await message.reply_text(text, reply_markup=_main_kb(uid), disable_web_page_preview=True)
 
 
 # ── Fast Dedicated AppX A–Z & Without-Login Handlers ──────────────────────────
@@ -580,7 +587,7 @@ async def handle_callback(client: Client, query: CallbackQuery):
     if data == "home_":
         await _safe_answer(query)
         role = "Admin 👑" if _is_admin(uid) else "Member ✨"
-        await _smart_edit(query, script.START_TXT.format(query.from_user.mention, role), reply_markup=MAIN_MENU_KB)
+        await _smart_edit(query, script.START_TXT.format(query.from_user.mention, role), reply_markup=_main_kb(uid))
         return
 
     # 2. Instant O(1) static sub-menus

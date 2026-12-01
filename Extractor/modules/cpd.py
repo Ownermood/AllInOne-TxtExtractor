@@ -116,6 +116,7 @@ async def account_login(bot: Client, m: Message):
             name1 = links[i][0].replace("\t", "").replace(":", "").replace("/", "").replace("+", "").replace("#", "").replace("|", "").replace("@","").replace("*","").replace(".","").strip()
             
             if "classplus" in url:
+                token = os.environ.get("CLASSPLUS_TOKEN", "")
                 headers = {
                     'Host': 'api.classplusapp.com',
                     'x-access-token': f'{token}',

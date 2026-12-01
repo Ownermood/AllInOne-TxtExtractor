@@ -8,11 +8,29 @@ import asyncio
 import aiohttp
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
+import base64
 from base64 import b64decode
 from bs4 import BeautifulSoup
 from config import CHANNEL_ID
 
 log_channel = CHANNEL_ID
+
+
+def _normalize_api_base(api: str) -> str:
+    api = (api or "").strip().rstrip("/")
+    return api if api.startswith(("http://", "https://")) else f"https://{api}"
+
+
+def _extract_userid_from_token(token: str) -> str:
+    try:
+        parts = (token or "").strip().split(".")
+        if len(parts) < 2:
+            return ""
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        data = json.loads(base64.urlsafe_b64decode(payload).decode("utf-8", errors="ignore"))
+        return str(data.get("id") or data.get("userid") or "")
+    except Exception:
+        return ""
 
 def decrypt(enc):
     enc = b64decode(enc.split(':')[0])
@@ -34,18 +52,22 @@ def decode_base64(encoded_str):
         return f"Error decoding string: {e}"
 
 async def fetch(session, api, course_id, item, headers, f):
+    api_base = _normalize_api_base(api)
     fi = item.get("id")
     t = item.get("Title")
-    async with session.get(f"https://{api}/get/fetchVideoDetailsById?course_id={course_id}&folder_wise_course=1&ytflag=0&video_id={fi}", headers=headers) as response:
+    async with session.get(f"{api_base}/get/fetchVideoDetailsById?course_id={course_id}&folder_wise_course=1&ytflag=0&video_id={fi}", headers=headers) as response:
         r4 = await response.json()
-        vt = r4["data"].get("Title", "")
-        vl = r4["data"].get("download_link", "")
+        data = r4.get("data") or {}
+        if not isinstance(data, dict):
+            return
+        vt = data.get("Title", "") or t or ""
+        vl = data.get("download_link", "")
         if vl:
             dvl = decrypt(vl)
             print(f"{vt}:{dvl}")
             f.write(f"{vt}:{dvl}\n")
         else:
-            encrypted_links = r4["data"].get("encrypted_links", [])
+            encrypted_links = data.get("encrypted_links", [])
             for link in encrypted_links:
                 a = link.get("path")
                 k = link.get("key")
@@ -56,11 +78,11 @@ async def fetch(session, api, course_id, item, headers, f):
                     print(f"{vt}:{da}*{k2}")
                     f.write(f"{vt}:{da}*{k2}\n")
                     break
-        if "material_type" in r4["data"]:
-            mt = r4["data"]["material_type"]
+        if "material_type" in data:
+            mt = data["material_type"]
             if mt == "VIDEO":
-                p1 = r4["data"].get("pdf_link", "")
-                p2 = r4["data"].get("pdf_link2", "")
+                p1 = data.get("pdf_link", "")
+                p2 = data.get("pdf_link2", "")
                 if p1:
                     dp1 = decrypt(p1)
                     print(f"{vt}:{dp1}")
@@ -71,19 +93,22 @@ async def fetch(session, api, course_id, item, headers, f):
                     f.write(f"{vt}:{dp2}\n")
 
 async def fetch_folder_contents(session, api, course_id, folder_id, headers, f):
-    async with session.get(f"https://{api}/get/folder_contentsv2?course_id={course_id}&parent_id={folder_id}", headers=headers) as response:
+    api_base = _normalize_api_base(api)
+    async with session.get(f"{api_base}/get/folder_contentsv2?course_id={course_id}&parent_id={folder_id}", headers=headers) as response:
         j = await response.json()
         tasks = []
-        if "data" in j:
+        if "data" in j and j["data"]:
             for item in j["data"]:
                 mt = item.get("material_type")
-                tasks.append(fetch_item_details(session, api, course_id, item, headers, f))
                 if mt == "FOLDER":
-                    tasks.append(fetch_folder_contents(session, api, course_id, item["id"], headers, f))
-        await asyncio.gather(*tasks)
+                    tasks.append(fetch_folder_contents(session, api_base, course_id, item["id"], headers, f))
+                else:
+                    tasks.append(fetch(session, api_base, course_id, item, headers, f))
+        if tasks:
+            await asyncio.gather(*tasks)
 
 async def rgvikram_txt(app, message, api, name):
-    api_base = api if api.startswith(("http://", "https://")) else f"https://{api}"
+    api_base = _normalize_api_base(api)
     
     editable11 = await app.send_message(message.chat.id, "Send Id*password or Token")
     input1 = await app.listen(editable11.chat.id)
@@ -125,13 +150,14 @@ async def rgvikram_txt(app, message, api, name):
         await message.reply_text("**Login Successful✅**")
     else:
         # Login using token
-        token = raw_text
+        token = raw_text.strip()
+        userid = _extract_userid_from_token(token)
         hdr1 = {
             "Client-Service": "Appx",
             "source": "website",
             "Auth-Key": "appxapi",
             "Authorization": token,
-            "User-ID": ""
+            "User-ID": userid
         }
         await message.reply_text("**Login with Token Successful✅**")
     
@@ -200,24 +226,14 @@ async def rgvikram_txt(app, message, api, name):
         async with aiohttp.ClientSession() as session:
             with open(filename1, 'w') as f:
                 try:
-                    r1 = await fetch(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
-                    tasks = []
-                    for i in r1.get("data", []):
-                        si = i.get("subjectid")
-                        sn = i.get("subject_name")
-                        r2 = await fetch(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
-                        for i in r2.get("data", []):
-                            ti = i.get("topicid")
-                            tn = i.get("topic_name")
-                            tasks.append(handle_course(session, api_base, raw_text2, si, ti, hdr1, f))
-                    await asyncio.gather(*tasks)
+                    await fetch_folder_contents(session, api_base, raw_text2, "-1", hdr1, f)
                 except Exception as e:
                     print(f"An error occurred while processing the course: {str(e)}")
                     return await message.reply_text("An error occurred while processing the course. Please try again later.")
         
         try:
             await app.send_document(message.chat.id, filename1)
-            await app.send_document(log_channel,   filename1=f"{selected_course_name}.txt",)
+            await app.send_document(log_channel, filename1)
         except Exception as e:
             print(f"An error occurred while sending the document: {str(e)}")
             await message.reply_text("An error occurred while sending the document. Please try again later.")

@@ -34,7 +34,8 @@ def categorize_urls(urls):
 
         elif "d1d34p8vz63oiq.cloudfront.net/" in url:
             vid_id = url.split("/")[-2]
-            new_url = f"https://anonymouspwplayer-0e5a3f512dec.herokuapp.com/pw?url={url}&token={your_working_token}"
+            pw_token = os.environ.get("PW_TOKEN", "")
+            new_url = f"https://anonymouspwplayer-0e5a3f512dec.herokuapp.com/pw?url={url}&token={pw_token}"
             videos.append((name, new_url))
                     
         elif "youtube.com/embed" in url:

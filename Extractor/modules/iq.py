@@ -212,7 +212,7 @@ async def handle_iq_logic(app, m):
                         subFolderOrderId = [item.get("subFolderOrderId") for item in parent_data['data']]
 
                         if all(sub_folder_order_id is None for sub_folder_order_id in subFolderOrderId):
-                            for video_item in video['data']:
+                            for video_item in parent_data['data']:
                                 url = video_item.get('videoUrl')
                                 name = video_item.get('name')
                                 if url is not None:

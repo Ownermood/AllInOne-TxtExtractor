@@ -177,9 +177,15 @@ class TestStaticIntegrity(unittest.TestCase):
             MESSAGE = "message"
             CALLBACK_QUERY = "callback_query"
 
+        import Extractor as _ext
+        _before = bot_app.listeners
         _patch_pyromod_listeners(bot_app)
-        self.assertEqual(bot_app.listeners[_FakeListenerTypes.MESSAGE], [])
-        self.assertEqual(bot_app.listeners[_FakeListenerTypes.CALLBACK_QUERY], [])
+        if getattr(_ext, "USING_NATIVE_PYROFORK_LISTEN", False):
+            # Native Pyrofork listen: patch must be a no-op.
+            self.assertIs(bot_app.listeners, _before)
+        else:
+            self.assertEqual(bot_app.listeners[_FakeListenerTypes.MESSAGE], [])
+            self.assertEqual(bot_app.listeners[_FakeListenerTypes.CALLBACK_QUERY], [])
 
         # Verify Pyrofork native-listen guard shims pyromod cleanly
         orig_pyromod = sys.modules.pop("pyromod", None)
@@ -212,6 +218,7 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertGreaterEqual(total_pages, 1)
         self.assertIn("menu_uploader_", start_mod._MENU_ROUTES)
         self.assertIn("menu_appx_", start_mod._MENU_ROUTES)
+        self.assertIs(start_mod._main_kb(-1), start_mod.MAIN_MENU_KB)
 
         self.assertIn("UPLOADER SETTINGS PANEL", uploader_hub.build_settings_text())
         self.assertIn("COMPLETE A–Z COMMANDS DIRECTORY", script.HELP_TXT)
@@ -244,6 +251,86 @@ class TestStaticIntegrity(unittest.TestCase):
                         defined,
                         f"start.py imports missing symbol `{alias.name}` from `{node.module}`",
                     )
+
+    def test_no_undefined_names_across_modules(self):
+        import builtins
+        import pathlib
+        import symtable
+
+        builtin_names = set(dir(builtins)) | {
+            "__file__", "__name__", "__doc__", "__package__",
+            "__spec__", "__cached__", "__loader__", "__annotations__", "__class__",
+        }
+        undef = []
+        for sub in ("Extractor/modules", "uploader"):
+            for p in sorted((pathlib.Path(ROOT_DIR) / sub).rglob("*.py")):
+                src = p.read_text(encoding="utf-8", errors="ignore")
+                tree = ast.parse(src, filename=str(p))
+                if any(
+                    isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
+                    for n in ast.walk(tree)
+                ):
+                    continue
+                st = symtable.symtable(src, str(p), "exec")
+                mod_def = set(builtin_names)
+                for sym in st.get_symbols():
+                    if sym.is_assigned() or sym.is_imported() or sym.is_parameter() or sym.is_namespace():
+                        mod_def.add(sym.get_name())
+
+                def walk(table, enclosing):
+                    local = set(enclosing)
+                    for s in table.get_symbols():
+                        if (s.is_assigned() or s.is_imported() or s.is_parameter() or s.is_namespace()) and not s.is_global():
+                            local.add(s.get_name())
+                    for s in table.get_symbols():
+                        nm = s.get_name()
+                        if s.is_referenced() and not (s.is_assigned() or s.is_imported() or s.is_parameter() or s.is_namespace()):
+                            if nm not in local and nm not in mod_def:
+                                undef.append(f"{p.relative_to(ROOT_DIR)} [{table.get_name()}]: {nm}")
+                    for ch in table.get_children():
+                        walk(ch, local)
+
+                walk(st, mod_def)
+        self.assertEqual(undef, [], f"Undefined names found: {undef}")
+
+    def test_rg_vikramjeet_url_normalization_and_plans_guards(self):
+        stubs = {}
+        for mod_name in ("cloudscraper", "aiohttp", "bs4", "Crypto", "Crypto.Cipher", "Crypto.Util", "Crypto.Util.Padding"):
+            if mod_name not in sys.modules:
+                try:
+                    importlib.import_module(mod_name)
+                except ImportError:
+                    m = types.ModuleType(mod_name)
+                    if mod_name == "bs4":
+                        m.BeautifulSoup = object
+                    elif mod_name == "Crypto.Cipher":
+                        m.AES = object
+                    elif mod_name == "Crypto.Util.Padding":
+                        m.unpad = lambda x, *_a, **_k: x
+                    sys.modules[mod_name] = m
+                    stubs[mod_name] = m
+        try:
+            sys.modules.pop("Extractor.modules.rg_vikramjeet", None)
+            from Extractor.modules import rg_vikramjeet
+            self.assertEqual(
+                rg_vikramjeet._normalize_api_base("rgvikramjeetapi.classx.co.in"),
+                "https://rgvikramjeetapi.classx.co.in",
+            )
+            self.assertEqual(
+                rg_vikramjeet._normalize_api_base("https://rgvikramjeetapi.classx.co.in/"),
+                "https://rgvikramjeetapi.classx.co.in",
+            )
+            payload_b64 = b64encode(b'{"id":"863338"}').decode().rstrip("=")
+            self.assertEqual(rg_vikramjeet._extract_userid_from_token(f"hdr.{payload_b64}.sig"), "863338")
+        finally:
+            for mod_name in stubs:
+                sys.modules.pop(mod_name, None)
+            sys.modules.pop("Extractor.modules.rg_vikramjeet", None)
+
+        with open(os.path.join(ROOT_DIR, "Extractor", "modules", "plans.py"), encoding="utf-8") as pf:
+            plans_src = pf.read()
+        for cmd in ("remove_premium", "chk_premium", "add_premium", "premium_users"):
+            self.assertIn(f'filters.command("{cmd}") & filters.user(SUDO_USERS)', plans_src)
 
 
 class TestCompatAndDatabase(unittest.TestCase):

@@ -7,6 +7,7 @@ from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 from base64 import b64decode
 from pyrogram import filters
+from pyrogram.types import Message
 import cloudscraper
 #from Extractor import app, LOGGER
 from Extractor import app
@@ -74,8 +75,9 @@ def decrypt(text):
     
 
 @app.on_message(filters.command("apiv1"))
-async def api_v1(bot, m, user):
-    mention = user.mention
+async def api_v1(bot, m, user=None):
+    user = user or getattr(m, "from_user", None)
+    mention = user.mention if user else "User"
     editable = await bot.send_message(m.chat.id, "**🌐 Enter API :**")
     input01: Message = await bot.listen(editable.chat.id)
     raw_text05 = input01.text
@@ -142,18 +144,20 @@ async def api_v1(bot, m, user):
     input1 = await bot.listen(editable.chat.id)
     raw_text1 = input1.text
     await input1.delete(True)
-    # Run the long-running task in a separate thread
-    thread = threading.Thread(target=lambda: asyncio.run(process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot, m, token, topicid)))
-    thread.start()
+    # Schedule extraction on the running Pyrogram event loop (avoid cross-loop errors)
+    asyncio.create_task(
+        process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot, m, token, topicid, mention=mention)
+    )
 
 
-async def process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot, m, token, topicid):
+async def process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot, m, token, topicid, mention="User"):
     total_links = 0
-    course_title = ""  
+    course_title = f"batch_{raw_text1}"
+    batch_logo = "N/A"
     for data in topicid:
-        if data['id'] == raw_text1:
-            batch_logo = data['course_thumbnail']
-            course_title = data['course_name'].replace('/','')
+        if str(data.get('id')) == str(raw_text1):
+            batch_logo = data.get('course_thumbnail') or "N/A"
+            course_title = (data.get('course_name') or course_title).replace('/', '')
     #await input1.delete(True)
     scraper = cloudscraper.create_scraper()
     html3 = scraper.get("https://"+raw_text05+"/get/allsubjectfrmlivecourseclass?courseid=" + raw_text1, headers=hdr).content
@@ -189,29 +193,35 @@ async def process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot,
                     p2 = video.get("pdf_link2", "")
                     if p1 and p1 != fuck:
                         dp1 = decrypt1(p1)
-                        pp1 = video.get("pdf_encryption_key", "")                    
-                        pkey = pp1.split(":")[0]
-                        mkey = '638udh3829162018'.encode()
-                        miv = 'fedcba9876543210'.encode()
-                        unpad = lambda s: s[:-ord(s[len(s) - 1:])]
-                        decipher = AES.new(mkey, AES.MODE_CBC, miv)
-                        p1key = (unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))        
-                        #print(f"({subject_title}) {vt} PDF:{dp1}*{p1key}")
+                        pp1 = video.get("pdf_encryption_key", "")
+                        if pp1:
+                            pkey = pp1.split(":")[0]
+                            mkey = '638udh3829162018'.encode()
+                            miv = 'fedcba9876543210'.encode()
+                            _unpad = lambda s: s[:-ord(s[len(s) - 1:])]
+                            decipher = AES.new(mkey, AES.MODE_CBC, miv)
+                            p1key = (_unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))
+                            line_p1 = f"({subject_title}) {video_title} PDF:{dp1}*{p1key}\n"
+                        else:
+                            line_p1 = f"({subject_title}) {video_title} PDF:{dp1}\n"
                         with open(f"{course_title}.txt", 'a') as f:
-                            f.write(f"({subject_title}) {vt} PDF:{dp1}*{p1key}\n")
+                            f.write(line_p1)
                             total_links += 1
                     if p2:
                         dp2 = decrypt1(p2)
                         pp2 = video.get("pdf_encryption_key", "")
-                        pkey = pp2.split(":")[0]
-                        mkey = '638udh3829162018'.encode()
-                        miv = 'fedcba9876543210'.encode()
-                        unpad = lambda s: s[:-ord(s[len(s) - 1:])]
-                        decipher = AES.new(mkey, AES.MODE_CBC, miv)
-                        p2key = (unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))
-                        #print(f"({subject_title}) {vt} PDF-2:{dp2}*{p2key}")
+                        if pp2:
+                            pkey = pp2.split(":")[0]
+                            mkey = '638udh3829162018'.encode()
+                            miv = 'fedcba9876543210'.encode()
+                            _unpad = lambda s: s[:-ord(s[len(s) - 1:])]
+                            decipher = AES.new(mkey, AES.MODE_CBC, miv)
+                            p2key = (_unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))
+                            line_p2 = f"({subject_title}) {video_title} PDF-2:{dp2}*{p2key}\n"
+                        else:
+                            line_p2 = f"({subject_title}) {video_title} PDF-2:{dp2}\n"
                         with open(f"{course_title}.txt", 'a') as f:
-                            f.write(f"({subject_title}) {vt} PDF-2:{dp2}*{p2key}\n")
+                            f.write(line_p2)
                             total_links += 1
                                     
                 else:
@@ -220,7 +230,7 @@ async def process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot,
                     scraper = cloudscraper.create_scraper()            
                     html6 = scraper.get("https://"+raw_text05+"/get/fetchVideoDetailsById?course_id=" + raw_text1 + "&video_id=" + video_id + "&ytflag=0&folder_wise_course=0", headers=hdr).content
                     #print(html6)
-                    time.sleep(1)
+                    await asyncio.sleep(1)
                     r4 = json.loads(html6)
                     vt = r4["data"].get("Title", "")
                     vl = r4["data"].get("download_link", "")
@@ -250,36 +260,42 @@ async def process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot,
                             p2 = r4["data"].get("pdf_link2", "")
                             if p1:
                                 dp1 = decrypt1(p1)
-                                pp1 = r4["data"].get("pdf_encryption_key", "")                    
-                                pkey = pp1.split(":")[0]
-                                mkey = '638udh3829162018'.encode()
-                                miv = 'fedcba9876543210'.encode()
-                                unpad = lambda s: s[:-ord(s[len(s) - 1:])]
-                                decipher = AES.new(mkey, AES.MODE_CBC, miv)
-                                p1key = (unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))        
-                                #print(f"({subject_title}) {vt} PDF:{dp1}*{p1key}")
+                                pp1 = r4["data"].get("pdf_encryption_key", "")
+                                if pp1:
+                                    pkey = pp1.split(":")[0]
+                                    mkey = '638udh3829162018'.encode()
+                                    miv = 'fedcba9876543210'.encode()
+                                    _unpad = lambda s: s[:-ord(s[len(s) - 1:])]
+                                    decipher = AES.new(mkey, AES.MODE_CBC, miv)
+                                    p1key = (_unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))
+                                    line_p1 = f"({subject_title}) {vt} PDF:{dp1}*{p1key}\n"
+                                else:
+                                    line_p1 = f"({subject_title}) {vt} PDF:{dp1}\n"
                                 with open(f"{course_title}.txt", 'a') as f:
-                                    f.write(f"({subject_title}) {vt} PDF:{dp1}*{p1key}\n")
+                                    f.write(line_p1)
                                     total_links += 1
                             if p2:
                                 dp2 = decrypt1(p2)
                                 pp2 = r4["data"].get("pdf_encryption_key", "")
-                                pkey = pp2.split(":")[0]
-                                mkey = '638udh3829162018'.encode()
-                                miv = 'fedcba9876543210'.encode()
-                                unpad = lambda s: s[:-ord(s[len(s) - 1:])]
-                                decipher = AES.new(mkey, AES.MODE_CBC, miv)
-                                p2key = (unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))
-                                #print(f"({subject_title}) {vt} PDF-2:{dp2}*{p2key}")
+                                if pp2:
+                                    pkey = pp2.split(":")[0]
+                                    mkey = '638udh3829162018'.encode()
+                                    miv = 'fedcba9876543210'.encode()
+                                    _unpad = lambda s: s[:-ord(s[len(s) - 1:])]
+                                    decipher = AES.new(mkey, AES.MODE_CBC, miv)
+                                    p2key = (_unpad(decipher.decrypt(b64decode(pkey))).decode('utf-8'))
+                                    line_p2 = f"({subject_title}) {vt} PDF-2:{dp2}*{p2key}\n"
+                                else:
+                                    line_p2 = f"({subject_title}) {vt} PDF-2:{dp2}\n"
                                 with open(f"{course_title}.txt", 'a') as f:
-                                    f.write(f"({subject_title}) {vt} PDF-2:{dp2}*{p2key}\n")
+                                    f.write(line_p2)
                                     total_links += 1
     # Prepare and send media document as before...
     # Create and send the media document
     caption_details = raw_text05.replace("api.cloudflare.net.in", "").replace("api.classx.co.in", "").replace("api.teachx.co.in", "").replace("api.appx.co.in", "").replace("apinew.teachx.in", "").replace ("api.akamai.net.in", "").replace("api.teachx.in", "").replace("cloudflare.net.in", "").upper()
     file = f"{course_title}.txt"
     cap=(
-            f"࿇ ══━━ mention ━━══ ࿇\n\n"
+            f"࿇ ══━━ {mention} ━━══ ࿇\n\n"
             f"**🌀 Batch Id :** {raw_text1}\n\n"
             f"**✳️ App :** {caption_details} (AppX V1)\n\n"
             f"**📚 Batch :** `{course_title}`\n\n"

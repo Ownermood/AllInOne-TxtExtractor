@@ -5,6 +5,8 @@
 youtube_cookies.txt
 local_bot_db.json
 appx_sessions.json
+origin_sessions.db
+*.db
 custom_thumb.jpg
 
 # Python artifacts
