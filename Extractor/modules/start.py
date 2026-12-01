@@ -55,24 +55,10 @@ def _is_admin(user_id: int) -> bool:
     return bool(user_id and (user_id == config.OWNER_ID or user_id in config.ADMINS or user_id in config.SUDO_USERS))
 
 
-# ── Pre-built Modern Inline Keyboards ─────────────────────────────────────────
+# ── Pre-built Modern Inline Keyboards (Cleanly Separated: Downloader vs Uploader) ─
 _MAIN_MENU_ROWS = [
-    [
-        InlineKeyboardButton("🔑 Login Extractors", callback_data="modes_"),
-        InlineKeyboardButton("🔓 No-Login Extractors", callback_data="custom_"),
-    ],
-    [
-        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
-        InlineKeyboardButton("📓 AppX 1000+ List", callback_data="appxlist"),
-    ],
-    [
-        InlineKeyboardButton("🎬 TXT Uploader & DRM", callback_data="menu_uploader_"),
-        InlineKeyboardButton("⚙️ Uploader Settings", callback_data="setttings"),
-    ],
-    [
-        InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
-        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
-    ],
+    [InlineKeyboardButton("📥 TXT Downloader (Extractor)", callback_data="menu_downloader_hub_")],
+    [InlineKeyboardButton("🎬 TXT Uploader & DRM", callback_data="menu_uploader_")],
     [
         InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
         InlineKeyboardButton("📖 All Commands (A–Z)", callback_data="menu_az_"),
@@ -83,9 +69,85 @@ MAIN_MENU_ADMIN_KB = InlineKeyboardMarkup(
     _MAIN_MENU_ROWS + [[InlineKeyboardButton("👑 Admin Panel", callback_data="menu_admin_")]]
 )
 
+_DOWNLOADER_HUB_ROWS = [
+    [
+        InlineKeyboardButton("🔑 Login Extractors", callback_data="modes_"),
+        InlineKeyboardButton("🔓 No-Login Extractors", callback_data="custom_"),
+    ],
+    [
+        InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_"),
+        InlineKeyboardButton("📚 49 Coaching Apps (A–Z)", callback_data="cpage_0"),
+    ],
+    [
+        InlineKeyboardButton("📓 AppX 1000+ List", callback_data="appxlist"),
+        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
+    ],
+    [
+        InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
+        InlineKeyboardButton("🧹 Clear Saved Logins", callback_data="cmd_appx_logout_"),
+    ],
+]
+DOWNLOADER_HUB_KB = InlineKeyboardMarkup(
+    _DOWNLOADER_HUB_ROWS + [[InlineKeyboardButton("🏠 Main Menu", callback_data="home_")]]
+)
+EXTRACTOR_ONLY_KB = InlineKeyboardMarkup(
+    _DOWNLOADER_HUB_ROWS + [[InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_")]]
+)
+EXTRACTOR_ONLY_ADMIN_KB = InlineKeyboardMarkup(
+    _DOWNLOADER_HUB_ROWS
+    + [
+        [
+            InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
+            InlineKeyboardButton("👑 Admin Panel", callback_data="menu_admin_"),
+        ]
+    ]
+)
+
+_UPLOADER_ONLY_ROWS = [
+    [
+        InlineKeyboardButton("📤 Upload .TXT / URL", callback_data="cmd_upload_"),
+        InlineKeyboardButton("⚙️ Full Settings", callback_data="setttings"),
+    ],
+    [
+        InlineKeyboardButton("🎞️ Video Quality", callback_data="quality_command"),
+        InlineKeyboardButton("🖼️ Thumbnail", callback_data="thummbnail_command"),
+    ],
+    [
+        InlineKeyboardButton("💧 Watermark", callback_data="wattermark_command"),
+        InlineKeyboardButton("🔑 Platform Tokens", callback_data="set_token_command"),
+    ],
+    [
+        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
+        InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
+    ],
+    [
+        InlineKeyboardButton("🛑 Stop Upload", callback_data="cmd_stop_"),
+        InlineKeyboardButton("🧹 Clean Temp", callback_data="cmd_clean_"),
+    ],
+]
+UPLOADER_ONLY_KB = InlineKeyboardMarkup(_UPLOADER_ONLY_ROWS)
+UPLOADER_ONLY_ADMIN_KB = InlineKeyboardMarkup(
+    _UPLOADER_ONLY_ROWS + [[InlineKeyboardButton("👑 Admin Panel", callback_data="menu_admin_")]]
+)
+
 
 def _main_kb(user_id: int) -> InlineKeyboardMarkup:
-    return MAIN_MENU_ADMIN_KB if _is_admin(user_id) else MAIN_MENU_KB
+    mode = getattr(config, "BOT_MODE", "all")
+    admin = _is_admin(user_id)
+    if mode == "extractor":
+        return EXTRACTOR_ONLY_ADMIN_KB if admin else EXTRACTOR_ONLY_KB
+    if mode == "uploader":
+        return UPLOADER_ONLY_ADMIN_KB if admin else UPLOADER_ONLY_KB
+    return MAIN_MENU_ADMIN_KB if admin else MAIN_MENU_KB
+
+
+def _start_text(mention: str, role: str) -> str:
+    mode = getattr(config, "BOT_MODE", "all")
+    if mode == "extractor":
+        return script.START_EXTRACTOR_TXT.format(mention, role)
+    if mode == "uploader":
+        return script.START_UPLOADER_TXT.format(mention, role)
+    return script.START_TXT.format(mention, role)
 
 # ── 49 Curated Coaching Apps (A–Z, merged from TXT-EXTRACTOR-main) ────────────
 # Format: (Display Label, API Host, Engine Version)
@@ -281,10 +343,13 @@ UPLOADER_MENU_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("🔑 Platform Tokens", callback_data="set_token_command"),
     ],
     [
+        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
         InlineKeyboardButton("🛑 Stop Upload", callback_data="cmd_stop_"),
-        InlineKeyboardButton("🧹 Clean Temp", callback_data="cmd_clean_"),
     ],
-    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+    [
+        InlineKeyboardButton("🧹 Clean Temp", callback_data="cmd_clean_"),
+        InlineKeyboardButton("🏠 Main Menu", callback_data="home_"),
+    ],
 ])
 
 CONVERTERS_MENU_KB = InlineKeyboardMarkup([
@@ -431,7 +496,7 @@ async def start_command(client: Client, message):
     uid = message.from_user.id if message.from_user else 0
     role = "Admin 👑" if _is_admin(uid) else "Member ✨"
     mention = message.from_user.mention if message.from_user else "User"
-    text = script.START_TXT.format(mention, role)
+    text = _start_text(mention, role)
 
     # Instant rich text response by default (avoids slow external image fetches)
     if config.BOT_PHOTO_URL:
@@ -577,6 +642,7 @@ _EXTERNAL_CB_PATTERN = (
 
 # Static menu navigation map (O(1) instant edit)
 _MENU_ROUTES = {
+    "menu_downloader_hub_": (script.DOWNLOADER_HUB_TXT, DOWNLOADER_HUB_KB),
     "modes_": (script.EXTRACTORS_HUB_TXT, EXTRACTORS_HUB_KB),
     "manual_": (script.POPULAR_APPS_TXT, POPULAR_APPS_KB),
     "more_apps_": (script.COACHING_APPS_TXT.format(1, _CURATED_TOTAL_PAGES), CURATED_PAGE_KBS[0]),
@@ -611,7 +677,7 @@ async def _dispatch_callback(client: Client, query: CallbackQuery):
     if data == "home_":
         await _safe_answer(query)
         role = "Admin 👑" if _is_admin(uid) else "Member ✨"
-        await _smart_edit(query, script.START_TXT.format(query.from_user.mention, role), reply_markup=_main_kb(uid))
+        await _smart_edit(query, _start_text(query.from_user.mention, role), reply_markup=_main_kb(uid))
         return
 
     # 2. Instant O(1) static sub-menus

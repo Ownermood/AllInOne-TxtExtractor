@@ -398,6 +398,42 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertNotIn("await response.read()", freepw_src)
         self.assertIn("parse_pw_error", freepw_src)
 
+    def test_separated_downloader_and_uploader_modes(self):
+        import config
+        from Extractor.__main__ import get_modules_for_mode
+        from Extractor.modules import start as start_mod
+
+        ext_mods = get_modules_for_mode("extractor")
+        up_mods = get_modules_for_mode("uploader")
+        all_mods = get_modules_for_mode("all")
+
+        self.assertNotIn("uploader_hub", ext_mods)
+        self.assertIn("pw", ext_mods)
+        self.assertIn("appex_v3", ext_mods)
+        self.assertIn("uploader_hub", up_mods)
+        self.assertNotIn("pw", up_mods)
+        self.assertNotIn("appex_v3", up_mods)
+        self.assertEqual(len(all_mods), len(set(ext_mods) | set(up_mods)))
+
+        self.assertIn("menu_downloader_hub_", start_mod._MENU_ROUTES)
+        self.assertIn("menu_uploader_", start_mod._MENU_ROUTES)
+
+        orig_mode = config.BOT_MODE
+        try:
+            config.BOT_MODE = "extractor"
+            self.assertIs(start_mod._main_kb(-1), start_mod.EXTRACTOR_ONLY_KB)
+            self.assertIn("TXT DOWNLOADER", start_mod._start_text("User", "Member"))
+            config.BOT_MODE = "uploader"
+            self.assertIs(start_mod._main_kb(-1), start_mod.UPLOADER_ONLY_KB)
+            self.assertIn("TXT UPLOADER", start_mod._start_text("User", "Member"))
+            config.BOT_MODE = "all"
+            self.assertIs(start_mod._main_kb(-1), start_mod.MAIN_MENU_KB)
+        finally:
+            config.BOT_MODE = orig_mode
+
+        self.assertTrue(os.path.exists(os.path.join(ROOT_DIR, "run_extractor.py")))
+        self.assertTrue(os.path.exists(os.path.join(ROOT_DIR, "run_uploader.py")))
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):

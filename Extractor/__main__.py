@@ -14,16 +14,46 @@ from Extractor import LOGGER, app, info_bot
 from Extractor.modules import ALL_MODULES
 
 
-def load_all_modules() -> list[str]:
-    """Import every plugin module inside Extractor.modules."""
+_SHARED_MODULES = {
+    "start",
+    "stats",
+    "plans",
+    "broadcast",
+    "check",
+    "eval",
+    "utils_cmd",
+    "forward",
+}
+_UPLOADER_MODULES = {"uploader_hub"}
+
+
+def get_modules_for_mode(mode: str | None = None) -> list[str]:
+    """Return the module list enabled for the active BOT_MODE ('all', 'extractor', 'uploader')."""
+    active = (mode or getattr(config, "BOT_MODE", "all") or "all").strip().lower()
+    if active == "extractor":
+        return [m for m in ALL_MODULES if m not in _UPLOADER_MODULES]
+    if active == "uploader":
+        return [m for m in ALL_MODULES if m in _SHARED_MODULES or m in _UPLOADER_MODULES]
+    return list(ALL_MODULES)
+
+
+def load_all_modules(mode: str | None = None) -> list[str]:
+    """Import enabled plugin modules inside Extractor.modules for the active BOT_MODE."""
+    target_modules = get_modules_for_mode(mode)
     loaded: list[str] = []
-    for module_name in ALL_MODULES:
+    for module_name in target_modules:
         try:
             importlib.import_module(f"Extractor.modules.{module_name}")
             loaded.append(module_name)
         except Exception as exc:
             LOGGER.exception("Failed to load module '%s': %s", module_name, exc)
-    LOGGER.info("Loaded %d/%d modules: %s", len(loaded), len(ALL_MODULES), ", ".join(loaded))
+    LOGGER.info(
+        "[mode=%s] Loaded %d/%d modules: %s",
+        (mode or config.BOT_MODE),
+        len(loaded),
+        len(target_modules),
+        ", ".join(loaded),
+    )
     return loaded
 
 
@@ -39,15 +69,16 @@ async def boot_bot() -> None:
     load_all_modules()
     await info_bot()
 
-    # Start periodic temp-file cleanup task from uploader_hub
+    # Start periodic temp-file cleanup task from uploader_hub when uploader is active
     cleanup_task = None
-    try:
-        from Extractor.modules.uploader_hub import auto_cleanup_loop
-        cleanup_task = asyncio.create_task(auto_cleanup_loop())
-    except Exception as exc:
-        LOGGER.warning("Auto-cleanup loop skipped: %s", exc)
+    if config.BOT_MODE in ("all", "uploader"):
+        try:
+            from Extractor.modules.uploader_hub import auto_cleanup_loop
+            cleanup_task = asyncio.create_task(auto_cleanup_loop())
+        except Exception as exc:
+            LOGGER.warning("Auto-cleanup loop skipped: %s", exc)
 
-    LOGGER.info("» Bot deployed successfully! Waiting for updates...")
+    LOGGER.info("» Bot deployed successfully in '%s' mode! Waiting for updates...", config.BOT_MODE)
     await idle()
     LOGGER.info("» Stopping bot...")
     if cleanup_task:

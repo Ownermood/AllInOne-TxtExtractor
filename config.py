@@ -36,10 +36,24 @@ def _env_int_list(name: str, default: str = "") -> list[int]:
     return result
 
 
+# Run mode: "all" (default combined UI), "extractor" (TXT Downloader only), "uploader" (TXT Uploader only)
+BOT_MODE = getenv("BOT_MODE", "all").strip().lower()
+if BOT_MODE not in ("all", "extractor", "uploader"):
+    BOT_MODE = "all"
+
 # Telegram API credentials (required at runtime)
 API_ID = _env_int("API_ID", 0)
 API_HASH = getenv("API_HASH", "").strip()
-BOT_TOKEN = getenv("BOT_TOKEN", "").strip()
+_BASE_BOT_TOKEN = getenv("BOT_TOKEN", "").strip()
+EXTRACTOR_BOT_TOKEN = getenv("EXTRACTOR_BOT_TOKEN", "").strip()
+UPLOADER_BOT_TOKEN = getenv("UPLOADER_BOT_TOKEN", "").strip()
+
+if BOT_MODE == "extractor" and EXTRACTOR_BOT_TOKEN:
+    BOT_TOKEN = EXTRACTOR_BOT_TOKEN
+elif BOT_MODE == "uploader" and UPLOADER_BOT_TOKEN:
+    BOT_TOKEN = UPLOADER_BOT_TOKEN
+else:
+    BOT_TOKEN = _BASE_BOT_TOKEN
 
 # Bot branding & identity
 BOT_USERNAME = getenv("BOT_USERNAME", "").strip()

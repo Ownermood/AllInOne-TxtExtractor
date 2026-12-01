@@ -8,14 +8,50 @@ IMG = [
 ]
 
 START_TXT = """
-✨ **All-in-One TXT Extractor & DRM Uploader**
+✨ **All-in-One TXT Downloader & TXT Uploader**
 ━━━━━━━━━━━━━━━━━━━━━━━
 👋 Welcome, **{}**
 🛡️ Role: **{}**
 
-<blockquote>Extract course `.txt` files from 25+ apps, decrypt & upload videos/PDFs directly from `.txt`, convert batches to HTML/YouTube/TXT, or forward channel posts — all with one tap.</blockquote>
+<blockquote>Dono tools bilkul alag-alag sections me hain taaki koi confusion na ho:</blockquote>
 
-👇 **Select a section below:**
+• **📥 TXT Downloader (Extractor)** — Coaching apps se `.txt` file nikalo (Login & No-Login dono)
+• **🎬 TXT Uploader & DRM** — `.txt` file se videos/PDFs download & Telegram par upload karo
+
+👇 **Apna section select karo:**
+"""
+
+START_EXTRACTOR_TXT = """
+📥 **TXT DOWNLOADER (EXTRACTOR) BOT**
+━━━━━━━━━━━━━━━━━━━━━━━
+👋 Welcome, **{}**
+🛡️ Role: **{}**
+
+<blockquote>Sirf course `.txt` extraction mode active hai — Login, No-Login, AppX 1000+ Directory, Find API, aur Origin/Graphy.</blockquote>
+
+👇 **Select extraction mode:**
+"""
+
+START_UPLOADER_TXT = """
+🎬 **TXT UPLOADER & DRM BOT**
+━━━━━━━━━━━━━━━━━━━━━━━
+👋 Welcome, **{}**
+🛡️ Role: **{}**
+
+<blockquote>Sirf `.txt` uploader mode active hai — koi bhi `.txt` file ya direct link bhejo, bot DRM videos/PDFs download karke upload karega.</blockquote>
+
+👇 **Uploader controls:**
+"""
+
+DOWNLOADER_HUB_TXT = """
+📥 **TXT DOWNLOADER (EXTRACTOR HUB)**
+━━━━━━━━━━━━━━━━━━━━━━━
+<blockquote>Yahan sirf `.txt` nikalne wale saare options hain — Login wale alag aur Without-Login wale alag:</blockquote>
+
+• **🔑 Login Extractors** — AppX, PW, Classplus, 49 Coaching Apps (OTP / ID*Pass / Token + Auto-Save)
+• **🔓 No-Login Extractors** — PW / AppX / ClassPlus without login
+• **📓 AppX 1000+ List & Find API** — Kisi bhi AppX app ka API host dhundo aur extract karo
+• **🔐 Origin / Graphy** — Graphy / Origin courses extractor
 """
 
 EXTRACTORS_HUB_TXT = """

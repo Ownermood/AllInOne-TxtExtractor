@@ -20,6 +20,7 @@ else:
 
 from collections import defaultdict
 from pyrogram import Client
+import config
 from config import API_HASH, API_ID, BOT_TOKEN
 
 
@@ -67,8 +68,15 @@ BOT_USERNAME = ""
 
 os.makedirs("sessions", exist_ok=True)
 
+_SESSION_NAMES = {
+    "all": "sessions/AllInOneExtractor",
+    "extractor": "sessions/TxtExtractorOnly",
+    "uploader": "sessions/TxtUploaderOnly",
+}
+_session_name = _SESSION_NAMES.get(getattr(config, "BOT_MODE", "all"), "sessions/AllInOneExtractor")
+
 app = Client(
-    name="sessions/AllInOneExtractor",
+    name=_session_name,
     api_id=API_ID or 1,
     api_hash=API_HASH or "placeholder",
     bot_token=BOT_TOKEN or "0:placeholder",
