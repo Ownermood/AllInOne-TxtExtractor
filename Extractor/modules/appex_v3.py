@@ -230,33 +230,58 @@ def _clear_appx_session(chat_id: int, api_base: str) -> None:
         _write_appx_sessions(data)
 
 
+def _clean_token(raw: str) -> str:
+    """Strip backticks, quotes, newlines, and optional Bearer prefix from pasted tokens."""
+    t = (raw or "").strip().strip("`\"' \n\r\t")
+    if t.lower().startswith("bearer "):
+        t = t[7:].strip()
+    return "".join(t.split())
+
+
 def _fetch_my_courses(scraper, api_base: str, userid: str, headers: dict) -> tuple[list, str]:
-    """Fetch purchased courses trying mycoursev2 then mycourse fallback cleanly."""
-    last_err = ""
+    """Fetch courses cleanly from AppX endpoints while preserving clear server diagnostics."""
+    hdr = dict(headers)
+    hdr.setdefault("Accept", "application/json, text/plain, */*")
+    hdr.setdefault(
+        "User-Agent",
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+    )
+
     endpoints = [
         f"{api_base}/get/mycoursev2?userid={userid}",
         f"{api_base}/get/mycourse?userid={userid}",
-        f"{api_base}/get/mycourseweb?userid={userid}",
     ]
+    errors: list[str] = []
+
     for url in endpoints:
-        try:
-            resp = scraper.get(url, headers=headers, timeout=25)
-            body_text = (resp.text or "").strip()
-            if not body_text or body_text.startswith("<"):
-                last_err = f"HTTP {resp.status_code} (non-JSON response)"
+        for client_obj in (scraper, requests):
+            try:
+                resp = client_obj.get(url, headers=hdr, timeout=25)
+                body_text = (resp.text or "").lstrip("\ufeff").strip()
+                if not body_text:
+                    errors.append(f"HTTP {resp.status_code} (empty body)")
+                    continue
+                if body_text[0] not in "{[":
+                    snippet = body_text[:100].replace("\n", " ")
+                    errors.append(f"HTTP {resp.status_code}: {snippet}")
+                    continue
+                parsed = json.loads(body_text)
+                if isinstance(parsed, dict):
+                    courses = parsed.get("data")
+                    if isinstance(courses, list) and courses:
+                        return courses, ""
+                    msg = parsed.get("message") or parsed.get("msg") or ""
+                    status_code = parsed.get("status", resp.status_code)
+                    if msg:
+                        errors.append(f"Status {status_code}: {msg}")
+                    else:
+                        errors.append(f"Status {status_code}: empty course list")
+                    break  # Valid JSON received; move to next endpoint if empty
+            except Exception as exc:
+                errors.append(str(exc))
                 continue
-            parsed = resp.json()
-            if isinstance(parsed, dict):
-                courses = parsed.get("data")
-                if isinstance(courses, list) and courses:
-                    return courses, ""
-                msg = parsed.get("message") or parsed.get("msg") or ""
-                if msg:
-                    last_err = str(msg)
-        except Exception as exc:
-            last_err = str(exc)
-            continue
-    return [], last_err
+
+    return [], (errors[0] if errors else "Unknown server error")
 
 
 @app.on_message(filters.command(["appx_logout"]))
@@ -435,7 +460,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             )
 
         else:
-            token = raw_text
+            token = _clean_token(raw_text)
             userid = _extract_userid_from_jwt(token)
             if not userid:
                 return await message.reply_text(
