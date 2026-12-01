@@ -14,8 +14,38 @@ try:
 except Exception:
     listen = None
 
+from collections import defaultdict
 from pyrogram import Client
 from config import API_HASH, API_ID, BOT_TOKEN
+
+
+def _patch_pyromod_listeners(client) -> None:
+    """Fix pyromod 3.x + pyrofork 2.3.x ListenerTypes KeyError.
+
+    Pyrofork initializes `client.listeners` with `pyrogram.enums.ListenerTypes`,
+    while pyromod 3.x looks up `pyromod.types.ListenerTypes` keys. Converting
+    `client.listeners` to `defaultdict(list)` and seeding both enum sets ensures
+    both `MessageHandler.check` and `client.listen()` / `client.ask()` work
+    seamlessly without `KeyError: <ListenerTypes.MESSAGE: 'message'>`.
+    """
+    existing = getattr(client, "listeners", None)
+    listeners = defaultdict(list)
+    if isinstance(existing, dict):
+        for k, v in existing.items():
+            listeners[k] = list(v) if isinstance(v, (list, tuple)) else []
+
+    for mod_path in ("pyromod.types", "pyromod.listen", "pyrogram.enums"):
+        try:
+            mod = __import__(mod_path, fromlist=["ListenerTypes"])
+            lt_enum = getattr(mod, "ListenerTypes", None)
+            if lt_enum is not None:
+                for member in lt_enum:
+                    listeners.setdefault(member, [])
+        except Exception:
+            continue
+
+    client.listeners = listeners
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,6 +73,7 @@ app = Client(
     sleep_threshold=120,
     workers=100,
 )
+_patch_pyromod_listeners(app)
 
 
 async def info_bot() -> None:
@@ -52,8 +83,10 @@ async def info_bot() -> None:
         raise RuntimeError(
             "Missing API_ID, API_HASH, or BOT_TOKEN. Configure them in .env or environment variables."
         )
+    _patch_pyromod_listeners(app)
     if not getattr(app, "is_connected", False):
         await app.start()
+    _patch_pyromod_listeners(app)
     getme = await app.get_me()
     BOT_ID = getme.id
     BOT_USERNAME = getme.username or ""

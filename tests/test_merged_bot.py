@@ -154,11 +154,22 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertEqual(missing, set(), f"Missing merged modules: {missing}")
 
     def test_uploader_hub_and_local_db(self):
+        from enum import Enum
+        from Extractor import app as bot_app, _patch_pyromod_listeners
         from Extractor.core import compat, script  # noqa: F401
         import Easy_F
         import p_bar
         import db as up_db_mod
         from Extractor.modules import uploader_hub
+
+        # Verify pyromod + pyrofork ListenerTypes KeyError regression fix
+        class _FakeListenerTypes(Enum):
+            MESSAGE = "message"
+            CALLBACK_QUERY = "callback_query"
+
+        _patch_pyromod_listeners(bot_app)
+        self.assertEqual(bot_app.listeners[_FakeListenerTypes.MESSAGE], [])
+        self.assertEqual(bot_app.listeners[_FakeListenerTypes.CALLBACK_QUERY], [])
 
         self.assertEqual(Easy_F.hrb(1024), "1.00KiB")
         self.assertTrue(callable(p_bar.progress_bar))
