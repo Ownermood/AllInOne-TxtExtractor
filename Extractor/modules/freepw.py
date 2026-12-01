@@ -45,7 +45,7 @@ async def fetch_pwwp_data(session: aiohttp.ClientSession, url: str, headers: Dic
             logging.exception(f"Attempt {attempt + 1} failed: Unexpected error fetching {url}: {e}")
 
         if attempt < max_retries - 1:
-            await asyncio.sleep(90 ** attempt)
+            await asyncio.sleep(min(2 * (attempt + 1), 6))
         else:
             logging.error(f"Failed to fetch {url} after {max_retries} attempts.")
             return None
@@ -288,91 +288,152 @@ async def get_pwwp_all_todays_schedule_content(session: aiohttp.ClientSession, s
     
 
 async def process_pwwp(bot: Client, m: Message, user_id: int):
+    from Extractor.modules.pw import (
+        PW_CLIENT_ID,
+        PW_CLIENT_SECRET,
+        PW_ORG_ID,
+        build_pw_headers,
+        clean_pw_token,
+        normalize_indian_mobile,
+        parse_pw_error,
+    )
 
-    editable = await m.reply_text("**Enter Woking Access Token\n\nOR\n\nEnter Phone Number**")
+    editable = await m.reply_text(
+        "**Enter Working PW Access Token**\n\n"
+        "**OR**\n\n"
+        "**Enter 10-digit Phone Number** _(Note: PW may block bot OTP via WAF/CAPTCHA — Token login is most reliable)_"
+    )
 
     try:
         input1 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
-        raw_text1 = input1.text
+        raw_text1 = (input1.text or "").strip()
         await input1.delete(True)
-    except:
+    except Exception as exc:
+        logging.warning("freepw input1 listen error/timeout: %s", exc)
         await editable.edit("**Timeout! You took too long to respond**")
         return
 
-    headers = {
-        'Host': 'api.penpencil.co',
-        'client-id': '5eb393ee95fab7468a79d189',
-        'client-version': '1910',
-        'user-agent': 'Mozilla/5.0 (Linux; Android 12; M2101K6P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.0.0 Mobile Safari/537.36',
-        'randomid': '72012511-256c-4e1c-b4c7-29d67136af37',
-        'client-type': 'WEB',
-        'content-type': 'application/json; charset=utf-8',
-    }
+    headers = build_pw_headers(client_type="WEB")
 
-    loop = asyncio.get_running_loop()    
+    loop = asyncio.get_running_loop()
     CONNECTOR = aiohttp.TCPConnector(limit=1000, loop=loop)
     async with aiohttp.ClientSession(connector=CONNECTOR, loop=loop) as session:
         try:
-            if raw_text1.isdigit() and len(raw_text1) == 10:
-                phone = raw_text1
+            cleaned_input = clean_pw_token(raw_text1)
+            mobile_candidate = normalize_indian_mobile(raw_text1)
+            if len(mobile_candidate) == 10 and cleaned_input.isdigit():
+                phone = mobile_candidate
                 data = {
                     "username": phone,
                     "countryCode": "+91",
-                    "organizationId": "5eb393ee95fab7468a79d189"
+                    "organizationId": PW_ORG_ID,
                 }
-                try:
-                    async with session.post(f"https://api.penpencil.co/v1/users/get-otp?smsType=0", json=data, headers=headers) as response:
-                        await response.read()
-                    
-                except Exception as e:
-                    await editable.edit(f"**Error : {e}**")
+                otp_sent = False
+                otp_channel = "SMS"
+                last_err = "Unknown OTP error"
+                for sms_type in (0, 1):
+                    otp_url = f"https://api.penpencil.co/v1/users/get-otp?smsType={sms_type}"
+                    otp_headers = build_pw_headers(client_type="WEB")
+                    try:
+                        async with session.post(otp_url, json=data, headers=otp_headers, timeout=aiohttp.ClientTimeout(total=20)) as response:
+                            body_text = await response.text()
+                            logging.info("freepw get-otp (smsType=%s) -> HTTP %s", sms_type, response.status)
+                            try:
+                                parsed = json.loads(body_text) if body_text.strip() else {}
+                            except Exception:
+                                parsed = {}
+                            if response.status in (200, 201) and isinstance(parsed, dict) and parsed.get("success") is True:
+                                otp_sent = True
+                                otp_channel = "WhatsApp" if sms_type == 1 else "SMS"
+                                break
+                            last_err = parse_pw_error(response.status, body_text)
+                            logging.error("freepw get-otp failed (smsType=%s): %s", sms_type, last_err)
+                            low = last_err.lower()
+                            if response.status == 429 or any(k in low for k in ("captcha", "cloudflare", "turnstile", "too many", "limit")):
+                                break
+                    except Exception as e:
+                        last_err = f"Network error: {e}"
+                        logging.exception("freepw get-otp exception (smsType=%s): %s", sms_type, e)
+
+                if not otp_sent:
+                    await editable.edit(
+                        f"❌ **PW OTP Failed!**\n**Server Reason:** `{last_err}`\n\n"
+                        "💡 **Tip:** PW frequently blocks automated OTP requests. "
+                        "Login on `pw.live`, copy your `TOKEN`, and send it directly here."
+                    )
                     return
 
-                editable = await editable.edit("**ENTER OTP YOU RECEIVED**")
+                editable = await editable.edit(f"✅ **OTP sent via {otp_channel}! ENTER OTP YOU RECEIVED:**")
                 try:
                     input2 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
-                    otp = input2.text
+                    otp = (input2.text or "").strip()
                     await input2.delete(True)
-                except:
+                except Exception as exc:
+                    logging.warning("freepw OTP listen timeout/error: %s", exc)
                     await editable.edit("**Timeout! You took too long to respond**")
                     return
 
                 payload = {
                     "username": phone,
                     "otp": otp,
-                    "client_id": "system-admin",
-                    "client_secret": "KjPXuAVfC5xbmgreETNMaL7z",
+                    "client_id": PW_CLIENT_ID,
+                    "client_secret": PW_CLIENT_SECRET,
                     "grant_type": "password",
-                    "organizationId": "5eb393ee95fab7468a79d189",
+                    "organizationId": PW_ORG_ID,
                     "latitude": 0,
-                    "longitude": 0
+                    "longitude": 0,
                 }
 
                 try:
-                    async with session.post(f"https://api.penpencil.co/v3/oauth/token", json=payload, headers=headers) as response:
-                        access_token = (await response.json())["data"]["access_token"]
+                    verify_headers = build_pw_headers(client_type="WEB")
+                    async with session.post("https://api.penpencil.co/v3/oauth/token", json=payload, headers=verify_headers, timeout=aiohttp.ClientTimeout(total=20)) as response:
+                        body_text = await response.text()
+                        logging.info("freepw oauth/token -> HTTP %s", response.status)
+                        try:
+                            parsed = json.loads(body_text) if body_text.strip() else {}
+                        except Exception:
+                            parsed = {}
+                        access_token = (parsed.get("data") or {}).get("access_token") if isinstance(parsed, dict) else None
+                        if not access_token:
+                            err = parse_pw_error(response.status, body_text)
+                            logging.error("freepw oauth/token failed: %s", err)
+                            await editable.edit(f"❌ **PW OTP Verification Failed!**\n**Server Reason:** `{err}`")
+                            return
                         monster = await editable.edit(f"<b>Physics Wallah Login Successful ✅</b>\n\n<pre language='Save this Login Token for future usage'>{access_token}</pre>\n\n")
                         editable = await m.reply_text("**Getting Batches In Your I'd**")
-                    
+
                 except Exception as e:
+                    logging.exception("freepw oauth/token exception: %s", e)
                     await editable.edit(f"**Error : {e}**")
                     return
 
             else:
-                access_token = raw_text1
-            
-            headers['authorization'] = f"Bearer {access_token}"
-        
+                access_token = cleaned_input
+
+            headers['Authorization'] = f"Bearer {access_token}"
+
             params = {
                 'mode': '1',
                 'page': '1',
             }
             try:
-                async with session.get(f"https://api.penpencil.co/v3/batches/all-purchased-batches", headers=headers, params=params) as response:
-                    response.raise_for_status()
-                    batches = (await response.json()).get("data", [])
+                async with session.get("https://api.penpencil.co/v3/batches/all-purchased-batches", headers=headers, params=params, timeout=aiohttp.ClientTimeout(total=25)) as response:
+                    body_text = await response.text()
+                    if response.status != 200:
+                        err = parse_pw_error(response.status, body_text)
+                        logging.error("freepw all-purchased-batches failed: %s", err)
+                        await editable.edit(
+                            f"**<blockquote>\nLogin Failed❗ ({err})</blockquote>\n"
+                            "Please Enter Working Token\n                       OR\nLogin With Phone Number**"
+                        )
+                        return
+                    batches = (json.loads(body_text) if body_text.strip() else {}).get("data", [])
             except Exception as e:
-                await editable.edit("**<blockquote>\nLogin Failed❗TOKEN IS EXPIRED</blockquote>\nPlease Enter Working Token\n                       OR\nLogin With Phone Number**")
+                logging.exception("freepw all-purchased-batches exception: %s", e)
+                await editable.edit(
+                    f"**<blockquote>\nLogin Failed❗ ({e})</blockquote>\n"
+                    "Please Enter Working Token\n                       OR\nLogin With Phone Number**"
+                )
                 return
         
             await editable.edit("**Enter Your Batch Name**")

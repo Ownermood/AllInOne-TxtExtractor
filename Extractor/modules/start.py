@@ -14,7 +14,7 @@ from pyrogram import Client, filters
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
-from Extractor import app
+from Extractor import LOGGER, app
 from Extractor.core import script
 from Extractor.core.func import chk_user, subscribe
 
@@ -496,8 +496,12 @@ async def cb_appx_item(client: Client, query: CallbackQuery):
     name = item.get("name", "AppX")
     api = str(item.get("api", "")).replace("https://", "").replace("http://", "").strip("/")
     await _safe_answer(query, f"Launching {name}...")
-    from Extractor.modules.appex_v3 import appex_v3_txt
-    await appex_v3_txt(client, query.message, api, name)
+    try:
+        from Extractor.modules.appex_v3 import appex_v3_txt
+        await appex_v3_txt(client, query.message, api, name)
+    except Exception as exc:
+        LOGGER.exception("Error in cb_appx_item (%s): %s", name, exc)
+        await query.message.reply_text(f"❌ **Error launching {name}:** `{exc}`")
 
 
 @app.on_callback_query(filters.regex(r"^(pwwp|appxwp|cpwp)$"))
@@ -510,15 +514,19 @@ async def cb_without_login(client: Client, query: CallbackQuery):
     else:
         await _safe_answer(query, "Launching Without-Login extractor...")
 
-    if query.data == "pwwp":
-        from Extractor.modules.freepw import process_pwwp
-        await process_pwwp(client, query.message, user_id)
-    elif query.data == "appxwp":
-        from Extractor.modules.freeappx import process_appxwp
-        await process_appxwp(client, query.message, user_id)
-    elif query.data == "cpwp":
-        from Extractor.modules.freecp import process_cpwp
-        await process_cpwp(client, query.message, user_id)
+    try:
+        if query.data == "pwwp":
+            from Extractor.modules.freepw import process_pwwp
+            await process_pwwp(client, query.message, user_id)
+        elif query.data == "appxwp":
+            from Extractor.modules.freeappx import process_appxwp
+            await process_appxwp(client, query.message, user_id)
+        elif query.data == "cpwp":
+            from Extractor.modules.freecp import process_cpwp
+            await process_cpwp(client, query.message, user_id)
+    except Exception as exc:
+        LOGGER.exception("Error in cb_without_login (%s): %s", query.data, exc)
+        await query.message.reply_text(f"❌ **Error in `{query.data}`:** `{exc}`")
 
 
 @app.on_callback_query(filters.regex(r"^cpage_\d+$"))
@@ -540,12 +548,16 @@ async def cb_curated_app(client: Client, query: CallbackQuery):
         return
     name, api, version = CURATED_COACHING_APPS[idx]
     await _safe_answer(query, f"Launching {name}...")
-    if version == "v2":
-        from Extractor.modules.appex_v2 import appex_v2_txt
-        await appex_v2_txt(client, query.message, api, name)
-    else:
-        from Extractor.modules.appex_v3 import appex_v3_txt
-        await appex_v3_txt(client, query.message, api, name)
+    try:
+        if version == "v2":
+            from Extractor.modules.appex_v2 import appex_v2_txt
+            await appex_v2_txt(client, query.message, api, name)
+        else:
+            from Extractor.modules.appex_v3 import appex_v3_txt
+            await appex_v3_txt(client, query.message, api, name)
+    except Exception as exc:
+        LOGGER.exception("Error in cb_curated_app (%s): %s", name, exc)
+        await query.message.reply_text(f"❌ **Error launching {name}:** `{exc}`")
 
 
 @app.on_callback_query(filters.regex("^ignore$"))
@@ -579,6 +591,18 @@ _MENU_ROUTES = {
 
 @app.on_callback_query(~filters.regex(_EXTERNAL_CB_PATTERN))
 async def handle_callback(client: Client, query: CallbackQuery):
+    try:
+        await _dispatch_callback(client, query)
+    except Exception as exc:
+        LOGGER.exception("Unhandled error in callback '%s': %s", getattr(query, "data", ""), exc)
+        if getattr(query, "message", None):
+            try:
+                await query.message.reply_text(f"❌ **Action failed (`{query.data}`):** `{exc}`")
+            except Exception:
+                pass
+
+
+async def _dispatch_callback(client: Client, query: CallbackQuery):
     data = query.data or ""
     msg = query.message
     uid = query.from_user.id if query.from_user else 0

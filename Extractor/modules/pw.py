@@ -1,23 +1,178 @@
-import requests
 import asyncio
-from pyrogram import Client, filters
-import requests, os, sys, re
+import json
+import logging
 import math
-import json, asyncio
-from config import PREMIUM_LOGS, join
-import subprocess
-import datetime
-from Extractor import app
-from pyrogram import filters
-from subprocess import getstatusoutput
-from datetime import datetime
-import pytz
+import os
 import re
+import subprocess
+import sys
 import unicodedata
+import uuid
+from datetime import datetime
+from subprocess import getstatusoutput
+
+import pytz
+import requests
+from pyrogram import Client, filters
+
+from Extractor import app
+from config import PREMIUM_LOGS, join
+
+LOGGER = logging.getLogger("Extractor.pw")
+
+PW_ORG_ID = "5eb393ee95fab7468a79d189"
+PW_CLIENT_ID = "system-admin"
+PW_CLIENT_SECRET = "KjPXuAVfC5xbmgreETNMaL7z"
 
 india_timezone = pytz.timezone('Asia/Kolkata')
 current_time = datetime.now(india_timezone)
 time_new = current_time.strftime("%d-%m-%Y %I:%M %p")
+
+
+def clean_pw_token(raw: str) -> str:
+    """Strip quotes, backticks, whitespace, and optional 'Bearer ' prefix from a pasted PW token."""
+    token = (raw or "").strip().strip("`\"' \n\r\t")
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return "".join(token.split())
+
+
+def normalize_indian_mobile(raw: str) -> str:
+    """Normalize a 10-digit Indian mobile number (strips spaces, +91, leading 0)."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    return digits
+
+
+def build_pw_headers(token: str | None = None, client_type: str = "WEB") -> dict[str, str]:
+    """Build up-to-date PenPencil/PW API headers with fresh randomId UUID."""
+    ctype = (client_type or "WEB").upper()
+    headers = {
+        "client-id": PW_ORG_ID,
+        "client-type": ctype,
+        "client-version": "4.1.0" if ctype == "WEB" else "14.12.0",
+        "randomId": str(uuid.uuid4()),
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        "Origin": "https://www.pw.live",
+        "Referer": "https://www.pw.live/",
+        "User-Agent": (
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+        ),
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {clean_pw_token(token)}"
+    return headers
+
+
+def parse_pw_error(status_code: int, body_text: str) -> str:
+    """Extract a readable, honest error message from PenPencil HTTP responses."""
+    raw = (body_text or "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                err = parsed.get("error")
+                if isinstance(err, dict):
+                    msg = err.get("message") or err.get("msg") or err.get("error")
+                    if msg:
+                        return f"HTTP {status_code}: {msg}"
+                elif isinstance(err, str) and err:
+                    return f"HTTP {status_code}: {err}"
+                for key in ("message", "msg", "error_description"):
+                    if parsed.get(key):
+                        return f"HTTP {status_code}: {parsed[key]}"
+        except Exception:
+            pass
+        lower = raw.lower()
+        if "cloudflare" in lower or "just a moment" in lower or "turnstile" in lower or "captcha" in lower:
+            return f"HTTP {status_code}: Blocked by Cloudflare/CAPTCHA verification"
+        snippet = re.sub(r"\s+", " ", raw)[:160]
+        return f"HTTP {status_code}: {snippet}"
+    return f"HTTP {status_code}: Empty response from server"
+
+
+def send_pw_otp_sync(mobile: str, sms_types: tuple[int, ...] = (0, 1)) -> tuple[bool, str, int]:
+    """Send PW OTP via PenPencil API with status/body validation and terminal error logging.
+
+    Returns (success, detail_message, sms_type_used).
+    """
+    payload = {
+        "username": mobile,
+        "countryCode": "+91",
+        "organizationId": PW_ORG_ID,
+    }
+    last_error = "Unknown OTP error"
+    for sms_type in sms_types:
+        url = f"https://api.penpencil.co/v1/users/get-otp?smsType={sms_type}"
+        headers = build_pw_headers(client_type="WEB")
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=20)
+            body_text = resp.text or ""
+            LOGGER.info("PW get-otp (smsType=%s) -> HTTP %s", sms_type, resp.status_code)
+            try:
+                parsed = resp.json() if body_text.strip() else {}
+            except Exception:
+                parsed = {}
+
+            if resp.status_code in (200, 201) and isinstance(parsed, dict) and parsed.get("success") is True:
+                channel = "WhatsApp" if sms_type == 1 else "SMS"
+                return True, f"OTP sent via {channel}", sms_type
+
+            last_error = parse_pw_error(resp.status_code, body_text)
+            LOGGER.error("PW get-otp failed (smsType=%s): %s", sms_type, last_error)
+
+            # Stop immediately on rate limit or anti-bot/CAPTCHA gate (do not retry/bypass)
+            low = last_error.lower()
+            if resp.status_code == 429 or any(k in low for k in ("captcha", "cloudflare", "turnstile", "too many", "limit")):
+                return False, last_error, sms_type
+        except Exception as exc:
+            last_error = f"Network error: {exc}"
+            LOGGER.exception("PW get-otp exception (smsType=%s): %s", sms_type, exc)
+
+    return False, last_error, sms_types[-1]
+
+
+def verify_pw_otp_sync(mobile: str, otp: str) -> tuple[str | None, str]:
+    """Verify PW OTP via /v3/oauth/token with required headers and terminal error logging."""
+    headers = build_pw_headers(client_type="WEB")
+    token_payload = {
+        "username": mobile,
+        "otp": otp,
+        "client_id": PW_CLIENT_ID,
+        "client_secret": PW_CLIENT_SECRET,
+        "grant_type": "password",
+        "organizationId": PW_ORG_ID,
+        "latitude": 0,
+        "longitude": 0,
+    }
+    try:
+        resp = requests.post(
+            "https://api.penpencil.co/v3/oauth/token",
+            headers=headers,
+            json=token_payload,
+            timeout=20,
+        )
+        body_text = resp.text or ""
+        LOGGER.info("PW oauth/token -> HTTP %s", resp.status_code)
+        try:
+            parsed = resp.json() if body_text.strip() else {}
+        except Exception:
+            parsed = {}
+        token = (parsed.get("data") or {}).get("access_token") if isinstance(parsed, dict) else None
+        if token:
+            return token, ""
+        err = parse_pw_error(resp.status_code, body_text)
+        LOGGER.error("PW oauth/token failed: %s", err)
+        return None, err
+    except Exception as exc:
+        LOGGER.exception("PW oauth/token exception: %s", exc)
+        return None, f"Network error: {exc}"
+
 
 def extract_mpd_info(url):
     # Extract base MPD URL (everything before parentId if it exists)
@@ -50,97 +205,79 @@ def clean_text(text):
 
 @app.on_message(filters.command(["pw"]))
 async def pw_login(app, message):
+    filename = None
     try:
         query_msg = await app.ask(
             chat_id=message.chat.id,
-            text="🔐 **Enter your PW Mobile No. (without country code) or your Login Token:** , --- \n **DONT LOGIN WITH PHONE NUMBER, It Leads to ban your account of PW**")
-                 
-        
-        user_input = query_msg.text.strip()
+            text=(
+                "🔐 **PW Login — Send either:**\n"
+                "• 🎫 **PW Access Token** _(Recommended — paste directly from `pw.live` → DevTools → LocalStorage → `TOKEN`)_\n"
+                "• 📱 **10-digit Mobile No.** _(without `+91` — note: PW often blocks or rate-limits bot OTP requests)_"
+            ),
+        )
 
-        if user_input.isdigit():
-            mob = user_input
-            payload = {
-                "username": mob,
-                "countryCode": "+91",
-                "organizationId": "5eb393ee95fab7468a79d189"
-            }
-            headers = {
-                "client-id": "5eb393ee95fab7468a79d189",
-                "client-version": "12.84",
-                "Client-Type": "MOBILE",
-                "randomId": "e4307177362e86f1",
-                "Accept": "application/json, text/plain, */*",
-                "Content-Type": "application/json"
-            }
-            
-            await app.send_message(message.chat.id, "🔄 **Sending OTP... Please wait!**")
-            otp_response = requests.post(
-                "https://api.penpencil.co/v1/users/get-otp?smsType=0", 
-                headers=headers, 
-                json=payload
-            ).json()
+        user_input = (query_msg.text or "").strip()
+        cleaned_token = clean_pw_token(user_input)
+        mobile_candidate = normalize_indian_mobile(user_input)
 
-            if not otp_response.get("success"):
-                await message.reply_text("❌ **Invalid Mobile Number! Please provide a valid PW login number.**")
+        if len(mobile_candidate) == 10 and cleaned_token.isdigit():
+            mob = mobile_candidate
+            await app.send_message(message.chat.id, "🔄 **Sending PW OTP... Please wait!**")
+            ok, detail, sms_type_used = await asyncio.to_thread(send_pw_otp_sync, mob)
+
+            if not ok:
+                await message.reply_text(
+                    f"❌ **PW OTP Failed!**\n"
+                    f"**Server Reason:** `{detail}`\n\n"
+                    "💡 **Tip:** PW frequently blocks automated OTP requests (WAF/CAPTCHA/rate-limit). "
+                    "Login on `pw.live` in your browser, copy your `TOKEN`, and send `/pw` with the token directly."
+                )
                 return
-            
-            await app.send_message(message.chat.id, "✅ **OTP sent successfully! Please enter your OTP:**")
+
+            channel_lbl = "WhatsApp" if sms_type_used == 1 else "SMS"
+            await app.send_message(message.chat.id, f"✅ **OTP sent via {channel_lbl}! Please enter your OTP:**")
             otp_msg = await app.ask(message.chat.id, text="🔑 **Enter the OTP you received:**")
-            otp = otp_msg.text.strip()
+            otp = (otp_msg.text or "").strip()
 
-            token_payload = {
-                "username": mob,
-                "otp": otp,
-                "client_id": "system-admin",
-                "client_secret": "KjPXuAVfC5xbmgreETNMaL7z",
-                "grant_type": "password",
-                "organizationId": "5eb393ee95fab7468a79d189",
-                "latitude": 0,
-                "longitude": 0
-            }
-            
             await app.send_message(message.chat.id, "🔄 **Verifying OTP... Please wait!**")
-            token_response = requests.post(
-                "https://api.penpencil.co/v3/oauth/token", 
-                data=token_payload
-            ).json()
-            
-            token = token_response.get("data", {}).get("access_token")
+            token, err = await asyncio.to_thread(verify_pw_otp_sync, mob, otp)
             if not token:
-                await message.reply_text("❌ **Login failed! Invalid OTP.**")
+                await message.reply_text(f"❌ **PW OTP Login Failed!**\n**Server Reason:** `{err}`")
                 return
-            
-            dl = (f"✅ ** PW Login Successful!**\n\n🔑 **Here is your token:**\n`{token}`")
+
+            dl = f"✅ ** PW Login Successful!**\n\n🔑 **Here is your token:**\n`{token}`"
             await message.reply_text(f"✅ **Login Successful!**\n\n🔑 **Here is your token:**\n`{token}`")
             await app.send_message(PREMIUM_LOGS, dl)
-        
-        elif user_input.startswith("e"):
-            token = user_input
+
+        elif len(cleaned_token) >= 20 and "." in cleaned_token:
+            token = cleaned_token
+        elif cleaned_token.startswith("e") and len(cleaned_token) >= 20:
+            token = cleaned_token
         else:
-            await message.reply_text("❌ **Invalid input! Please provide a valid mobile number or token.**")
+            await message.reply_text(
+                "❌ **Invalid input!** Send a **10-digit Mobile Number** or a valid **PW Access Token**."
+            )
             return
 
+        headers = build_pw_headers(token=token, client_type="WEB")
 
-        headers = {
-            "client-id": "5eb393ee95fab7468a79d189",
-            "client-type": "WEB",
-            "Authorization": f"Bearer {token}",
-            "client-version": "3.3.0",
-            "randomId": "04b54cdb-bf9e-48ef-974d-620e21bd3e23",
-            "Accept": "application/json, text/plain, */*"
-        }
-        
-        batch_response = requests.get(
-            "https://api.penpencil.co/v3/batches/my-batches?mode=1&amount=paid&page=1", 
-            headers=headers
-        ).json()
-        
+        resp = await asyncio.to_thread(
+            requests.get,
+            "https://api.penpencil.co/v3/batches/my-batches?mode=1&amount=paid&page=1",
+            headers=headers,
+            timeout=25,
+        )
+        if resp.status_code != 200:
+            err = parse_pw_error(resp.status_code, resp.text or "")
+            LOGGER.error("PW my-batches failed: %s", err)
+            await message.reply_text(f"❌ **Could not fetch PW batches!**\n**Reason:** `{err}`")
+            return
+        batch_response = resp.json()
+
         batches = batch_response.get("data", [])
         if not batches:
-            await message.reply_text("❌ **No batches found for this account.**")
+            await message.reply_text("❌ **No paid batches found for this account.**")
             return
-
 
         batch_text = "📚 **Your Batches:**\n\n"
         batch_map = {}
@@ -150,32 +287,39 @@ async def pw_login(app, message):
             batch_text += f"📖 `{bi}` → **{bn}**\n"
             batch_map[bi] = bn
 
-        query_msg = await app.send_message(
-            chat_id=message.chat.id, 
+        await app.send_message(
+            chat_id=message.chat.id,
             text=batch_text + "\n\n💡 **Please enter the Course ID to continue:**",
-            reply_markup=None
+            reply_markup=None,
         )
-        
-        target_id_msg = await app.ask(message.chat.id, text="🆔 **Enter the Course ID here:**")
-        target_id = target_id_msg.text.strip()
 
+        target_id_msg = await app.ask(message.chat.id, text="🆔 **Enter the Course ID here:**")
+        target_id = (target_id_msg.text or "").strip()
 
         if target_id not in batch_map:
             await message.reply_text("❌ **Invalid Course ID! Please try again.**")
             return
 
         batch_name = batch_map[target_id]
-        filename = f"{batch_name.replace('/', '_').replace(':', '_').replace('|', '_')}.txt"
+        filename = f"{clean_text(batch_name) or target_id}.txt"
 
         await app.send_message(
-            chat_id=message.chat.id, 
-            text=f"🕵️ **Fetching details for Batch:** **{batch_name}**... Please wait!"
+            chat_id=message.chat.id,
+            text=f"🕵️ **Fetching details for Batch:** **{batch_name}**... Please wait!",
         )
-        course_response = requests.get(
-            f"https://api.penpencil.co/v3/batches/{target_id}/details", 
-            headers=headers
-        ).json()
-        
+        course_resp = await asyncio.to_thread(
+            requests.get,
+            f"https://api.penpencil.co/v3/batches/{target_id}/details",
+            headers=headers,
+            timeout=25,
+        )
+        if course_resp.status_code != 200:
+            err = parse_pw_error(course_resp.status_code, course_resp.text or "")
+            LOGGER.error("PW batch details failed (%s): %s", target_id, err)
+            await message.reply_text(f"❌ **Failed to fetch batch details:** `{err}`")
+            return
+        course_response = course_resp.json()
+
         subjects = course_response.get("data", {}).get("subjects", [])
         if not subjects:
             await message.reply_text("❌ **No subjects found for the selected course.**")
@@ -186,17 +330,31 @@ async def pw_login(app, message):
                 si = subject.get("_id")
                 sn = clean_text(subject.get("subject", ""))
                 await app.send_message(
-                    chat_id=message.chat.id, 
-                    text=f"📘 **Processing Subject:** **{sn}**... ⏳"
+                    chat_id=message.chat.id,
+                    text=f"📘 **Processing Subject:** **{sn}**... ⏳",
                 )
-                
+
                 for page in range(1, 12):
-                    content_response = requests.get(
-                        f"https://api.penpencil.co/v2/batches/{target_id}/subject/{si}/contents?page={page}&contentType=exercises-notes-videos", 
-                        headers=headers
-                    ).json()
-                    
-                    for item in content_response.get("data", []):
+                    c_resp = await asyncio.to_thread(
+                        requests.get,
+                        f"https://api.penpencil.co/v2/batches/{target_id}/subject/{si}/contents?page={page}&contentType=exercises-notes-videos",
+                        headers=headers,
+                        timeout=25,
+                    )
+                    if c_resp.status_code != 200:
+                        LOGGER.warning(
+                            "PW contents page=%s subject=%s returned HTTP %s",
+                            page,
+                            sn,
+                            c_resp.status_code,
+                        )
+                        break
+                    content_response = c_resp.json()
+                    items = content_response.get("data", [])
+                    if not items:
+                        break
+
+                    for item in items:
                         try:
                             topic = clean_text(item.get("topic", ""))
                             url = item.get("url", "")
@@ -221,31 +379,36 @@ async def pw_login(app, message):
                                             else:
                                                 f.write(f"{name}:{full_url}\n")
                                     except Exception as e:
-                                        print(f"Error processing attachment: {str(e)}")
+                                        LOGGER.error("PW error processing attachment: %s", e)
                                         continue
                         except Exception as e:
-                            print(f"Error processing item: {str(e)}")
+                            LOGGER.error("PW error processing item: %s", e)
                             continue
 
-        up = (f"**Login Succesfull for PW:** `{token}`")
-        captionn = (f" App Name : Physics Wallah \n\n PURCHASED BATCHES : {batch_text}")
-        caption =(
-                 f"࿇ ══━━ 🏦 ━━══ ࿇\n\n"
-                 f"🌀 **Aᴘᴘ Nᴀᴍᴇ** : ᴘʜʏsɪᴄs ᴡᴀʟʟᴀʜ (𝗣𝘄)\n"
-                 f"============================\n\n"
-                 f"✳️**Bᴀᴛᴄʜ ID** : **{target_id}**\n"
-                 f"🎯 **Bᴀᴛᴄʜ Nᴀᴍᴇ** : `{batch_name}`\n\n"
-                 f"🌐 **Jᴏɪɴ Us** : {join}\n"
-                 f"❄️ **Dᴀᴛᴇ** : {time_new}")
+        up = f"**Login Succesfull for PW:** `{token}`"
+        captionn = f" App Name : Physics Wallah \n\n PURCHASED BATCHES : {batch_text}"
+        caption = (
+            f"࿇ ══━━ 🏦 ━━══ ࿇\n\n"
+            f"🌀 **Aᴘᴘ Nᴀᴍᴇ** : ᴘʜʏsɪᴄs ᴡᴀʟʟᴀʜ (𝗣𝘄)\n"
+            f"============================\n\n"
+            f"✳️**Bᴀᴛᴄʜ ID** : **{target_id}**\n"
+            f"🎯 **Bᴀᴛᴄʜ Nᴀᴍᴇ** : `{batch_name}`\n\n"
+            f"🌐 **Jᴏɪɴ Us** : {join}\n"
+            f"❄️ **Dᴀᴛᴇ** : {time_new}"
+        )
 
-        
         await app.send_document(chat_id=message.chat.id, document=filename, caption=caption)
-        await app.send_document(PREMIUM_LOGS, document=filename, caption = captionn)
-        await app.send_message(PREMIUM_LOGS , up)
+        await app.send_document(PREMIUM_LOGS, document=filename, caption=captionn)
+        await app.send_message(PREMIUM_LOGS, up)
 
     except Exception as e:
+        LOGGER.exception("Unhandled error in pw_login: %s", e)
         error_msg = str(e)
-        # Limit error message length and clean it
         error_msg = clean_text(error_msg[:200]) + "..." if len(error_msg) > 200 else clean_text(error_msg)
         await message.reply_text(f"❌ **An error occurred:** `{error_msg}`")
-            
+    finally:
+        if filename and os.path.exists(filename):
+            try:
+                os.remove(filename)
+            except OSError:
+                pass

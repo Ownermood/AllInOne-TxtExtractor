@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sys
 from logging.handlers import RotatingFileHandler
 
 # Apply Python 3.14 event loop fix, ~/scripts path, Pyrofork guard, and optional tgcrypto
@@ -45,14 +46,17 @@ def _patch_pyromod_listeners(client) -> None:
     client.listeners = listeners
 
 
+_stream_handler = logging.StreamHandler(sys.stderr)
+_stream_handler.setLevel(logging.INFO)
+_file_handler = RotatingFileHandler("log.txt", maxBytes=5_000_000, backupCount=5)
+_file_handler.setLevel(logging.INFO)
+
 logging.basicConfig(
     level=logging.INFO,
     format="[%(levelname)5s/%(asctime)s] %(name)s: %(message)s",
     datefmt="%d-%b-%y %H:%M:%S",
-    handlers=[
-        RotatingFileHandler("log.txt", maxBytes=5_000_000, backupCount=5),
-        logging.StreamHandler(),
-    ],
+    handlers=[_file_handler, _stream_handler],
+    force=True,
 )
 
 LOGGER = logging.getLogger("Extractor")
@@ -92,4 +96,14 @@ async def info_bot() -> None:
     LOGGER.info("Bot started as @%s (%s)", BOT_USERNAME, BOT_ID)
 
 
+def _log_asyncio_exception(_loop, context) -> None:
+    exc = context.get("exception")
+    msg = context.get("message", "Unhandled asyncio exception")
+    if exc is not None:
+        LOGGER.error("%s: %s", msg, exc, exc_info=(type(exc), exc, exc.__traceback__))
+    else:
+        LOGGER.error("%s: %s", msg, context)
+
+
 loop = ensure_event_loop()
+loop.set_exception_handler(_log_asyncio_exception)

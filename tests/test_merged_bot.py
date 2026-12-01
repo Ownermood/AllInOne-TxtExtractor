@@ -332,6 +332,72 @@ class TestStaticIntegrity(unittest.TestCase):
         for cmd in ("remove_premium", "chk_premium", "add_premium", "premium_users"):
             self.assertIn(f'filters.command("{cmd}") & filters.user(SUDO_USERS)', plans_src)
 
+    def test_pw_otp_helpers_and_error_logging(self):
+        stubs = {}
+        for mod_name in ("pytz", "requests"):
+            if mod_name not in sys.modules:
+                try:
+                    importlib.import_module(mod_name)
+                except ImportError:
+                    m = types.ModuleType(mod_name)
+                    if mod_name == "pytz":
+                        m.timezone = lambda _tz: None
+                    elif mod_name == "requests":
+                        m.post = MagicMock()
+                        m.get = MagicMock()
+                    sys.modules[mod_name] = m
+                    stubs[mod_name] = m
+        try:
+            sys.modules.pop("Extractor.modules.pw", None)
+            from Extractor.modules import pw as pw_mod
+
+            self.assertEqual(pw_mod.clean_pw_token("`Bearer eyJabc.def.ghi`"), "eyJabc.def.ghi")
+            self.assertEqual(pw_mod.normalize_indian_mobile("+91 98765-43210"), "9876543210")
+            self.assertEqual(pw_mod.normalize_indian_mobile("09876543210"), "9876543210")
+            self.assertIn("Too many OTP attempts", pw_mod.parse_pw_error(429, '{"error":{"message":"Too many OTP attempts"}}'))
+            self.assertIn("Cloudflare/CAPTCHA", pw_mod.parse_pw_error(403, "<html>Just a moment... Cloudflare</html>"))
+
+            # Verify smsType=0 -> smsType=1 fallback on generic error
+            resp_fail = MagicMock(status_code=400, text='{"success":false,"error":{"message":"SMS gateway down"}}')
+            resp_fail.json.return_value = {"success": False, "error": {"message": "SMS gateway down"}}
+            resp_ok = MagicMock(status_code=200, text='{"success":true}')
+            resp_ok.json.return_value = {"success": True}
+            with patch.object(pw_mod.requests, "post", side_effect=[resp_fail, resp_ok]) as mock_post:
+                ok, detail, used = pw_mod.send_pw_otp_sync("9876543210")
+                self.assertTrue(ok)
+                self.assertEqual(used, 1)
+                self.assertIn("WhatsApp", detail)
+                self.assertEqual(mock_post.call_count, 2)
+
+            # Verify immediate stop on HTTP 429 (no retry)
+            resp_429 = MagicMock(status_code=429, text='{"error":{"message":"Too many requests"}}')
+            resp_429.json.return_value = {"error": {"message": "Too many requests"}}
+            with patch.object(pw_mod.requests, "post", return_value=resp_429) as mock_post:
+                ok, detail, used = pw_mod.send_pw_otp_sync("9876543210")
+                self.assertFalse(ok)
+                self.assertIn("429", detail)
+                self.assertEqual(mock_post.call_count, 1)
+
+            # Verify oauth/token passes required PW headers
+            resp_tok = MagicMock(status_code=200, text='{"data":{"access_token":"eyJtok.123.456"}}')
+            resp_tok.json.return_value = {"data": {"access_token": "eyJtok.123.456"}}
+            with patch.object(pw_mod.requests, "post", return_value=resp_tok) as mock_post:
+                tok, err = pw_mod.verify_pw_otp_sync("9876543210", "123456")
+                self.assertEqual(tok, "eyJtok.123.456")
+                self.assertEqual(err, "")
+                sent_headers = mock_post.call_args.kwargs.get("headers", {})
+                self.assertEqual(sent_headers.get("client-id"), pw_mod.PW_ORG_ID)
+                self.assertIn("randomId", sent_headers)
+        finally:
+            for mod_name in stubs:
+                sys.modules.pop(mod_name, None)
+            sys.modules.pop("Extractor.modules.pw", None)
+
+        with open(os.path.join(ROOT_DIR, "Extractor", "modules", "freepw.py"), encoding="utf-8") as fpf:
+            freepw_src = fpf.read()
+        self.assertNotIn("await response.read()", freepw_src)
+        self.assertIn("parse_pw_error", freepw_src)
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):
