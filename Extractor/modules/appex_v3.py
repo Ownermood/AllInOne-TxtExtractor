@@ -212,14 +212,20 @@ def _get_saved_session(chat_id: int, api_base: str) -> dict | None:
     return _read_appx_sessions().get(f"{chat_id}:{api_base}")
 
 
-def _save_appx_session(chat_id: int, api_base: str, userid: str, token: str, app_name: str) -> None:
+def _save_appx_session(
+    chat_id: int, api_base: str, userid: str, token: str, app_name: str, courses: list | None = None
+) -> None:
     data = _read_appx_sessions()
-    data[f"{chat_id}:{api_base}"] = {
+    entry = {
         "userid": str(userid),
         "token": str(token),
         "api_base": api_base,
         "app_name": app_name.strip(),
+        "saved_at": int(time.time()),
     }
+    if courses:
+        entry["courses"] = courses
+    data[f"{chat_id}:{api_base}"] = entry
     _write_appx_sessions(data)
 
 
@@ -239,7 +245,7 @@ def _clean_token(raw: str) -> str:
 
 
 def _fetch_my_courses(scraper, api_base: str, userid: str, headers: dict) -> tuple[list, str]:
-    """Fetch courses cleanly from AppX endpoints while preserving clear server diagnostics."""
+    """Fetch courses cleanly from AppX endpoints with polite HTTP 429 handling."""
     hdr = dict(headers)
     hdr.setdefault("Accept", "application/json, text/plain, */*")
     hdr.setdefault(
@@ -254,32 +260,36 @@ def _fetch_my_courses(scraper, api_base: str, userid: str, headers: dict) -> tup
     errors: list[str] = []
 
     for url in endpoints:
-        for client_obj in (scraper, requests):
-            try:
-                resp = client_obj.get(url, headers=hdr, timeout=25)
-                body_text = (resp.text or "").lstrip("\ufeff").strip()
-                if not body_text:
-                    errors.append(f"HTTP {resp.status_code} (empty body)")
-                    continue
-                if body_text[0] not in "{[":
-                    snippet = body_text[:100].replace("\n", " ")
-                    errors.append(f"HTTP {resp.status_code}: {snippet}")
-                    continue
-                parsed = json.loads(body_text)
-                if isinstance(parsed, dict):
-                    courses = parsed.get("data")
-                    if isinstance(courses, list) and courses:
-                        return courses, ""
-                    msg = parsed.get("message") or parsed.get("msg") or ""
-                    status_code = parsed.get("status", resp.status_code)
-                    if msg:
-                        errors.append(f"Status {status_code}: {msg}")
-                    else:
-                        errors.append(f"Status {status_code}: empty course list")
-                    break  # Valid JSON received; move to next endpoint if empty
-            except Exception as exc:
-                errors.append(str(exc))
+        try:
+            resp = scraper.get(url, headers=hdr, timeout=25)
+            if resp.status_code == 429:
+                retry_after = min(int(resp.headers.get("Retry-After", "3") or "3"), 5)
+                time.sleep(retry_after)
+                resp = requests.get(url, headers=hdr, timeout=25)
+                if resp.status_code == 429:
+                    return [], "HTTP 429: Too Many Requests — wait 1–2 minutes and try again"
+            body_text = (resp.text or "").lstrip("\ufeff").strip()
+            if not body_text:
+                errors.append(f"HTTP {resp.status_code} (empty body)")
                 continue
+            if body_text[0] not in "{[":
+                snippet = body_text[:100].replace("\n", " ")
+                errors.append(f"HTTP {resp.status_code}: {snippet}")
+                continue
+            parsed = json.loads(body_text)
+            if isinstance(parsed, dict):
+                courses = parsed.get("data")
+                if isinstance(courses, list) and courses:
+                    return courses, ""
+                msg = parsed.get("message") or parsed.get("msg") or ""
+                status_code = parsed.get("status", resp.status_code)
+                if msg:
+                    errors.append(f"Status {status_code}: {msg}")
+                else:
+                    errors.append(f"Status {status_code}: empty course list")
+        except Exception as exc:
+            errors.append(str(exc))
+            continue
 
     return [], (errors[0] if errors else "Unknown server error")
 
@@ -326,7 +336,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
     raw_text = ""
     courses: list = []
 
-    # 1. Try reusing saved login session first (so user doesn't need to re-login every time!)
+    # 1. Try reusing saved login session first (uses cached course list to avoid HTTP 429!)
     saved = _get_saved_session(message.chat.id, api_base)
     if saved and saved.get("token"):
         s_token = str(saved["token"]).strip()
@@ -338,15 +348,31 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             "Authorization": s_token,
             "User-ID": s_uid,
         }
-        courses, _err = _fetch_my_courses(scraper, api_base, s_uid, s_hdr)
-        if courses:
+        cached_courses = saved.get("courses")
+        saved_age = int(time.time()) - int(saved.get("saved_at", 0) or 0)
+        if isinstance(cached_courses, list) and cached_courses and saved_age < 1800:
+            courses = cached_courses
             userid, token, hdr1 = s_uid, s_token, s_hdr
             await message.reply_text(
-                f"✅ **Auto-Logged In ({app_name})** using saved session (`User ID: {userid}`)\n"
-                "_(Send `/logout` anytime to switch account)_"
+                f"✅ **Instant Auto-Login ({app_name})** (`User ID: {userid}`)\n"
+                "_(Cached batches loaded instantly — send `/logout` anytime to switch account)_"
             )
         else:
-            _clear_appx_session(message.chat.id, api_base)
+            courses, _err = _fetch_my_courses(scraper, api_base, s_uid, s_hdr)
+            if courses:
+                userid, token, hdr1 = s_uid, s_token, s_hdr
+                _save_appx_session(message.chat.id, api_base, userid, token, app_name, courses=courses)
+                await message.reply_text(
+                    f"✅ **Auto-Logged In ({app_name})** using saved session (`User ID: {userid}`)\n"
+                    "_(Send `/logout` anytime to switch account)_"
+                )
+            elif "429" in (_err or ""):
+                return await message.reply_text(
+                    f"⏳ **Rate limited by {app_name} (`HTTP 429`).**\n"
+                    "Your saved login is still safe — please wait 1–2 minutes and try again!"
+                )
+            else:
+                _clear_appx_session(message.chat.id, api_base)
 
     # 2. If no valid saved session, prompt for OTP / ID*Password / Direct Token login
     if not courses:
@@ -483,8 +509,8 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 "💡 Try logging in fresh with your **10-digit Mobile Number (OTP)**."
             )
 
-        # Save verified session for automatic reuse!
-        _save_appx_session(message.chat.id, api_base, userid, token, app_name)
+        # Save verified session + courses cache for instant reuse (avoids HTTP 429)!
+        _save_appx_session(message.chat.id, api_base, userid, token, app_name, courses=courses)
 
     # 3. Classify and display Purchased/Paid vs Free/Without-Purchase batches separately
     def _is_purchased_course(ct: dict) -> bool:
