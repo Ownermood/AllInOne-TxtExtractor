@@ -93,11 +93,15 @@ def _install_pyrogram_stub_if_missing():
     types_mod.InlineKeyboardButton = MagicMock
     types_mod.InlineKeyboardMarkup = MagicMock
     session_mod.Session = MagicMock
+    handlers_mod = types.ModuleType("pyrogram.handlers")
+    handlers_mod.MessageHandler = MagicMock
+    handlers_mod.CallbackQueryHandler = MagicMock
 
     sys.modules["pyrogram"] = pyrogram_mod
     sys.modules["pyrogram.errors"] = errors_mod
     sys.modules["pyrogram.types"] = types_mod
     sys.modules["pyrogram.session"] = session_mod
+    sys.modules["pyrogram.handlers"] = handlers_mod
 
 
 _install_pyrogram_stub_if_missing()
@@ -108,7 +112,7 @@ class TestStaticIntegrity(unittest.TestCase):
 
     def test_all_python_files_parse_cleanly(self):
         py_files = sorted(glob.glob(os.path.join(ROOT_DIR, "**", "*.py"), recursive=True))
-        self.assertGreaterEqual(len(py_files), 40)
+        self.assertGreaterEqual(len(py_files), 55)
         for path in py_files:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
                 source = f.read()
@@ -140,7 +144,7 @@ class TestStaticIntegrity(unittest.TestCase):
         from Extractor.modules import ALL_MODULES
 
         expected = {
-            "start", "txt", "forward", "utils_cmd", "broadcast", "plans", "stats",
+            "start", "txt", "forward", "utils_cmd", "uploader_hub", "broadcast", "plans", "stats",
             "appex_v1", "appex_v2", "appex_v3", "appex_v4", "classplus", "cpd",
             "pw", "careerwill", "adda", "iq", "kdlive", "khan", "exampur", "utk",
             "mypathshala", "rg_vikramjeet", "e1", "vidya", "ocean", "winners",
@@ -148,6 +152,18 @@ class TestStaticIntegrity(unittest.TestCase):
         }
         missing = expected - set(ALL_MODULES)
         self.assertEqual(missing, set(), f"Missing merged modules: {missing}")
+
+    def test_uploader_hub_and_local_db(self):
+        from Extractor.core import compat, script  # noqa: F401
+        import db as up_db_mod
+        from Extractor.modules import uploader_hub
+
+        self.assertIsNotNone(up_db_mod.db)
+        self.assertIn("UPLOADER SETTINGS PANEL", uploader_hub.build_settings_text())
+        self.assertIn("COMPLETE A–Z COMMANDS DIRECTORY", script.HELP_TXT)
+        self.assertIn("/t2h", script.HELP_TXT)
+        self.assertIn("/origin", script.HELP_TXT)
+        self.assertIn("/settings", script.HELP_TXT)
 
 
 class TestCompatAndDatabase(unittest.TestCase):

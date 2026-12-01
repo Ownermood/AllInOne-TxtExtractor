@@ -37,9 +37,20 @@ async def boot_bot() -> None:
 
     load_all_modules()
     await info_bot()
+
+    # Start periodic temp-file cleanup task from uploader_hub
+    cleanup_task = None
+    try:
+        from Extractor.modules.uploader_hub import auto_cleanup_loop
+        cleanup_task = asyncio.create_task(auto_cleanup_loop())
+    except Exception as exc:
+        LOGGER.warning("Auto-cleanup loop skipped: %s", exc)
+
     LOGGER.info("» Bot deployed successfully! Waiting for updates...")
     await idle()
     LOGGER.info("» Stopping bot...")
+    if cleanup_task:
+        cleanup_task.cancel()
     if getattr(app, "is_connected", False):
         await app.stop()
 

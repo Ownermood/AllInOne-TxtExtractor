@@ -44,15 +44,23 @@ BOT_TOKEN = getenv("BOT_TOKEN", "").strip()
 # Bot branding & identity
 BOT_USERNAME = getenv("BOT_USERNAME", "").strip()
 ADMIN_BOT_USERNAME = getenv("ADMIN_BOT_USERNAME", BOT_USERNAME.lstrip("@")).strip()
-BOT_TEXT = getenv("BOT_TEXT", "All-in-One Extractor Bot").strip()
+BOT_TEXT = getenv("BOT_TEXT", "All-in-One Extractor & Uploader Bot").strip()
+CREDIT = getenv("CREDIT", BOT_TEXT).strip()
+CREDIT_LINK = getenv("CREDIT_LINK", "").strip()
 THUMB_URL = getenv("THUMB_URL", "").strip()
+BOT_PHOTO_URL = getenv("BOT_PHOTO_URL", THUMB_URL).strip()
 join = getenv("JOIN_TEXT", "").strip()
+COOKIES_FILE_PATH = getenv("COOKIES_FILE_PATH", getenv("cookies_file_path", "youtube_cookies.txt")).strip()
 
 # Access control & channels
 OWNER_ID = _env_int("OWNER_ID", 0)
+OWNER_ID2 = _env_int("OWNER_ID2", 0)
 SUDO_USERS = _env_int_list("SUDO_USERS")
-if OWNER_ID and OWNER_ID not in SUDO_USERS:
-    SUDO_USERS.append(OWNER_ID)
+for _owner in (OWNER_ID, OWNER_ID2):
+    if _owner and _owner not in SUDO_USERS:
+        SUDO_USERS.append(_owner)
+
+ADMINS = list(SUDO_USERS)
 
 AUTH_USERS_STR = getenv("AUTH_USERS", "").strip()
 AUTH_USERS = _env_int_list("AUTH_USERS")
@@ -66,8 +74,9 @@ CHANNEL_ID2 = _env_int("CHANNEL_ID2", CHANNEL_ID)
 PREMIUM_LOGS = _env_int("PREMIUM_LOGS", CHANNEL_ID)
 FORCE_CHANNEL = getenv("FORCE_CHANNEL", "").strip()
 
-# Optional MongoDB connection string (falls back to in-memory store if empty)
+# Optional MongoDB connection string (falls back to local JSON / in-memory store if empty)
 MONGO_URL = getenv("MONGO_URL", "").strip()
+DATABASE_NAME = getenv("DATABASE_NAME", "allinone_bot").strip()
 
 # Optional Unsplash credentials
 UNSPLASH_ACCESS_KEY = getenv("UNSPLASH_ACCESS_KEY", "").strip()

@@ -39,71 +39,143 @@ THREADPOOL = ThreadPoolExecutor(max_workers=2000)
 TIMEOUT = 300  # 5 minutes timeout
 
 buttons = InlineKeyboardMarkup([
-                [
-                  InlineKeyboardButton("Lᴏɢɪɴ/Wɪᴛʜᴏᴜᴛ Lᴏɢɪɴ", callback_data="modes_")
-                ],[
-                  InlineKeyboardButton("🔍 Fɪɴᴅ Aᴘɪ", callback_data="findapi_"),
-                  InlineKeyboardButton("📓 Aᴘᴘx Lɪsᴛ", callback_data="appxlist")
-                ],
-                [
-                   InlineKeyboardButton("🕹ᴄʜᴀɴɴᴇʟ", url="https://t.me/+BBzQ9El1KvNjZTE1")
-                ]
-                
-                ])
+    [
+        InlineKeyboardButton("📥 TXT Extractors (25+)", callback_data="modes_"),
+        InlineKeyboardButton("🎬 TXT Uploader & DRM", callback_data="menu_uploader_"),
+    ],
+    [
+        InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
+        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
+    ],
+    [
+        InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
+        InlineKeyboardButton("⚙️ Uploader Settings", callback_data="setttings"),
+    ],
+    [
+        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
+        InlineKeyboardButton("📓 AppX A–Z Directory", callback_data="appxlist"),
+    ],
+    [
+        InlineKeyboardButton("📊 Bot Status", callback_data="menu_status_"),
+        InlineKeyboardButton("📖 All Commands (A–Z)", callback_data="menu_az_"),
+    ],
+])
 
 
-modes_button = [[
-                  InlineKeyboardButton("🔏 Wɪᴛʜᴏᴜᴛ Lᴏɢɪɴ", callback_data="custom_")
-                ],[
-                  InlineKeyboardButton("🔑 Lᴏɢɪɴ", callback_data="manual_"),
-                ],[
-                  InlineKeyboardButton("𝐁 𝐀 𝐂 𝐊", callback_data="home_")
-                ]]
+modes_button = [
+    [InlineKeyboardButton("🔑 Login Mode (25+ Apps)", callback_data="manual_")],
+    [InlineKeyboardButton("📚 More Coaching Apps (Page 2)", callback_data="more_apps_")],
+    [InlineKeyboardButton("🔏 Without-Login Mode", callback_data="custom_")],
+    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+]
 
 
-custom_button = [[
-                  InlineKeyboardButton("⚡ Pᴡ ⚡", callback_data="pwwp"),
-                  InlineKeyboardButton("🔮 Aᴘᴘx 🔮", callback_data="appxwp"),
-                ],[
-                  InlineKeyboardButton("🎯 CʟᴀssPʟᴜs 🎯", callback_data="cpwp")
-                ],[
-                  InlineKeyboardButton("𝐁 𝐀 𝐂 𝐊", callback_data="modes_")
-                ]]
+custom_button = [
+    [
+        InlineKeyboardButton("⚡ Physics Wallah", callback_data="pwwp"),
+        InlineKeyboardButton("🔮 AppX Free", callback_data="appxwp"),
+    ],
+    [InlineKeyboardButton("🎯 ClassPlus Free", callback_data="cpwp")],
+    [
+        InlineKeyboardButton("⬅️ Back", callback_data="modes_"),
+        InlineKeyboardButton("🏠 Home", callback_data="home_"),
+    ],
+]
 
-button1 = [              
-                [
-                    InlineKeyboardButton("👑 Aᴘᴘx", callback_data="appx_"),
-                    InlineKeyboardButton("👑 Aᴘᴘx Oᴛᴘ", callback_data="appxotp_")
-                ],
-                [
-                    InlineKeyboardButton("👑 CʟᴀssPʟᴜs", callback_data="classplus_"),
-                    InlineKeyboardButton("👑 Aᴅᴅᴀ 𝟸𝟺𝟽", callback_data="adda_")
-                ],
-                [
-                    InlineKeyboardButton("👑 Kʜᴀɴ Gs", callback_data="khan_"),   
-                    InlineKeyboardButton("👑 Pʜʏsɪᴄs Wᴀʟʟᴀʜ", callback_data="pw_")    
-                ],
-                [
-                    InlineKeyboardButton("👑 Sᴛᴜᴅʏ IQ", callback_data="iq_"),
-                    InlineKeyboardButton("👑 Kᴅ Cᴀᴍᴘᴜs", callback_data="kdlive_")         
-                ],
-                [
-                    InlineKeyboardButton("👑 Cᴀʀᴇᴇʀᴡɪʟʟ", callback_data="cw_"),   
-                    InlineKeyboardButton("👑 Uᴛᴋᴀʀsʜ", callback_data="utkarsh_")              
-                ],
-                [
-                   # InlineKeyboardButton("CʟᴀssPʟᴜs", callback_data="classplus_"),
-                    InlineKeyboardButton("👑 Mʏ Pᴀᴛʜsʜᴀʟᴀ", callback_data="my_pathshala_") ,
-                    InlineKeyboardButton("👑 ExamPur", callback_data="exampur_txt") 
+button1 = [
+    [
+        InlineKeyboardButton("🔮 AppX (v1–v4)", callback_data="appx_"),
+        InlineKeyboardButton("📲 AppX OTP", callback_data="appxotp_"),
+    ],
+    [
+        InlineKeyboardButton("🎯 ClassPlus", callback_data="classplus_"),
+        InlineKeyboardButton("📘 Adda 247", callback_data="adda_"),
+    ],
+    [
+        InlineKeyboardButton("🎓 Khan GS", callback_data="khan_"),
+        InlineKeyboardButton("⚡ Physics Wallah", callback_data="pw_"),
+    ],
+    [
+        InlineKeyboardButton("🧠 Study IQ", callback_data="iq_"),
+        InlineKeyboardButton("🏛️ KD Campus", callback_data="kdlive_"),
+    ],
+    [
+        InlineKeyboardButton("🚀 Careerwill", callback_data="cw_"),
+        InlineKeyboardButton("🌟 Utkarsh", callback_data="utkarsh_"),
+    ],
+    [
+        InlineKeyboardButton("📖 My Pathshala", callback_data="my_pathshala_"),
+        InlineKeyboardButton("📝 ExamPur", callback_data="exampur_txt"),
+    ],
+    [
+        InlineKeyboardButton("⬅️ Back", callback_data="modes_"),
+        InlineKeyboardButton("More Apps ➡️", callback_data="more_apps_"),
+    ],
+]
 
+more_apps_button = [
+    [
+        InlineKeyboardButton("📄 RWA / LastExam / Mission (/txt)", callback_data="cmd_txt_"),
+    ],
+    [
+        InlineKeyboardButton("🏅 RG Vikramjeet", callback_data="cmd_rgv_"),
+        InlineKeyboardButton("🎯 ClassPlus Direct (/cpd)", callback_data="cmd_cpd_"),
+    ],
+    [
+        InlineKeyboardButton("📐 E1 Coaching", callback_data="cmd_e1_"),
+        InlineKeyboardButton("📚 Vidya Bihar", callback_data="cmd_vidya_"),
+    ],
+    [
+        InlineKeyboardButton("🌊 Ocean Gurukul", callback_data="cmd_ocean_"),
+        InlineKeyboardButton("🏆 The Winners", callback_data="cmd_winners_"),
+    ],
+    [
+        InlineKeyboardButton("💡 Mgconcept", callback_data="cmd_mgconcept_"),
+        InlineKeyboardButton("🏛️ Samyak IAS", callback_data="cmd_samyak_"),
+    ],
+    [
+        InlineKeyboardButton("⬅️ Page 1", callback_data="manual_"),
+        InlineKeyboardButton("🏠 Home", callback_data="home_"),
+    ],
+]
 
-                ],
-                [
-                  #  InlineKeyboardButton("﹤", callback_data="next_4"),
-                    InlineKeyboardButton("ʙ ᴀ ᴄ ᴋ", callback_data="modes_"),
-                  #  InlineKeyboardButton("﹥", callback_data="next_1")
-                ]
-                ]
+uploader_menu_button = [
+    [
+        InlineKeyboardButton("⚙️ Uploader Settings", callback_data="setttings"),
+        InlineKeyboardButton("🔑 Platform Tokens", callback_data="set_token_command"),
+    ],
+    [
+        InlineKeyboardButton("🎞️ Video Quality", callback_data="quality_command"),
+        InlineKeyboardButton("💧 Watermark", callback_data="wattermark_command"),
+    ],
+    [
+        InlineKeyboardButton("🛑 Stop Upload", callback_data="cmd_stop_"),
+        InlineKeyboardButton("🧹 Clean Temp", callback_data="cmd_clean_"),
+    ],
+    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+]
+
+converters_menu_button = [
+    [
+        InlineKeyboardButton("🌐 TXT → HTML Player", callback_data="cmd_t2h_"),
+        InlineKeyboardButton("📝 Text → TXT File", callback_data="cmd_t2t_"),
+    ],
+    [
+        InlineKeyboardButton("📺 YouTube → TXT", callback_data="cmd_y2t_"),
+        InlineKeyboardButton("🎵 YouTube → MP3", callback_data="cmd_ytm_"),
+    ],
+    [InlineKeyboardButton("🍪 Set YouTube Cookies", callback_data="cmd_cookies_")],
+    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+]
+
+tools_menu_button = [
+    [InlineKeyboardButton("📨 Channel Range Forwarder (/forward)", callback_data="cmd_forward_")],
+    [
+        InlineKeyboardButton("🪪 My ID", callback_data="cmd_id_"),
+        InlineKeyboardButton("📊 System Status", callback_data="menu_status_"),
+    ],
+    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+]
 
 
 button2 = [
@@ -594,40 +666,160 @@ async def career_will_callback(app: Client, callback_query: CallbackQuery):
     except Exception as e:
         await callback_query.message.reply_text(f"Error: {str(e)}")
 
-@app.on_callback_query()
-async def handle_callback(client, query):  # <- client यहाँ होना चाहिए
+async def _smart_edit(query, text, reply_markup=None):
+    """Safely edit either a photo caption or a plain text message without BadRequest errors."""
+    try:
+        if getattr(query.message, "photo", None):
+            await query.message.edit_caption(text, reply_markup=reply_markup)
+        else:
+            await query.message.edit_text(text, reply_markup=reply_markup, disable_web_page_preview=True)
+    except Exception:
+        await query.message.reply_text(text, reply_markup=reply_markup, disable_web_page_preview=True)
 
-    if query.data=="home_":        
-        
-        await query.message.edit_text(
-              script.START_TXT.format(query.from_user.mention),
-              reply_markup=buttons
-            )
-     
-    elif query.data=="modes_":
-      #  lol = await chk_user(query, query.from_user.id)
-       # if lol == 1:
-         # return
-        reply_markup = InlineKeyboardMarkup(modes_button)
-        await query.message.edit_text(
-              script.MODES_TXT,
-              reply_markup=reply_markup)
-        
-        
-    elif query.data=="custom_":        
-        reply_markup = InlineKeyboardMarkup(custom_button)
-        await query.message.edit_text(
-              script.CUSTOM_TXT,
-              reply_markup=reply_markup
-            )
-        
-     
-    elif query.data=="manual_":        
-        reply_markup = InlineKeyboardMarkup(button1)
-        await query.message.edit_text(
-              script.MANUAL_TXT,
-              reply_markup=reply_markup
-            )
+
+_EXTERNAL_CB_PATTERN = (
+    r"^(og_|setttings$|quality_|caption_style_command$|file_name_command$|"
+    r"viideo_thumbnail_command$|pddf_thumbnail_command$|add_credit_command$|"
+    r"cp_token_command$|pw_token_command$|cw_token_command$|"
+    r"video_watermark_command$|pdf_watermark_command$|topic_command$|"
+    r"resset_command$|thummbnail_command$|wattermark_command$|set_token_command$)"
+)
+
+
+@app.on_callback_query(~filters.regex(_EXTERNAL_CB_PATTERN))
+async def handle_callback(client, query):
+    data = query.data or ""
+
+    if data == "home_":
+        await query.answer()
+        await _smart_edit(query, script.START_TXT.format(query.from_user.mention), reply_markup=buttons)
+
+    elif data == "modes_":
+        await query.answer()
+        await _smart_edit(query, script.MODES_TXT, reply_markup=InlineKeyboardMarkup(modes_button))
+
+    elif data == "custom_":
+        await query.answer()
+        await _smart_edit(query, script.CUSTOM_TXT, reply_markup=InlineKeyboardMarkup(custom_button))
+
+    elif data == "manual_":
+        await query.answer()
+        await _smart_edit(query, script.MANUAL_TXT, reply_markup=InlineKeyboardMarkup(button1))
+
+    elif data == "more_apps_":
+        await query.answer()
+        await _smart_edit(query, script.MORE_APPS_TXT, reply_markup=InlineKeyboardMarkup(more_apps_button))
+
+    elif data == "menu_uploader_":
+        await query.answer()
+        await _smart_edit(query, script.UPLOADER_MENU_TXT, reply_markup=InlineKeyboardMarkup(uploader_menu_button))
+
+    elif data == "menu_converters_":
+        await query.answer()
+        await _smart_edit(query, script.CONVERTERS_MENU_TXT, reply_markup=InlineKeyboardMarkup(converters_menu_button))
+
+    elif data == "menu_tools_":
+        await query.answer()
+        await _smart_edit(query, script.TOOLS_MENU_TXT, reply_markup=InlineKeyboardMarkup(tools_menu_button))
+
+    elif data == "menu_az_":
+        await query.answer()
+        az_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 Main Menu", callback_data="home_")]])
+        await _smart_edit(query, script.HELP_TXT, reply_markup=az_kb)
+
+    elif data == "menu_status_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import status_command
+        await status_command(client, query.message)
+
+    elif data == "cmd_txt_":
+        await query.answer()
+        from Extractor.modules.txt import account_login as txt_login
+        await txt_login(client, query.message)
+
+    elif data == "cmd_rgv_":
+        await query.answer()
+        await rgvikram_txt(client, query.message, "rgvikramjeetapi.classx.co.in", "RG Vikramjeet")
+
+    elif data == "cmd_cpd_":
+        await query.answer()
+        from Extractor.modules.cpd import account_login as cpd_login
+        await cpd_login(client, query.message)
+
+    elif data == "cmd_e1_":
+        await query.answer()
+        from Extractor.modules.e1 import account_login as e1_login
+        await e1_login(client, query.message)
+
+    elif data == "cmd_vidya_":
+        await query.answer()
+        from Extractor.modules.vidya import account_login as vidya_login
+        await vidya_login(client, query.message)
+
+    elif data == "cmd_ocean_":
+        await query.answer()
+        from Extractor.modules.ocean import account_login as ocean_login
+        await ocean_login(client, query.message)
+
+    elif data == "cmd_winners_":
+        await query.answer()
+        from Extractor.modules.winners import account_login as winners_login
+        await winners_login(client, query.message)
+
+    elif data == "cmd_mgconcept_":
+        await query.answer()
+        from Extractor.modules.mgconcept import account_login as mg_login
+        await mg_login(client, query.message)
+
+    elif data == "cmd_samyak_":
+        await query.answer()
+        from Extractor.modules.sam import account_login as sam_login
+        await sam_login(client, query.message)
+
+    elif data == "cmd_forward_":
+        await query.answer()
+        from Extractor.modules.forward import forward_range_handler
+        await forward_range_handler(client, query.message)
+
+    elif data == "cmd_t2h_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import call_html_handler
+        await call_html_handler(client, query.message)
+
+    elif data == "cmd_t2t_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import call_text_to_txt
+        await call_text_to_txt(client, query.message)
+
+    elif data == "cmd_y2t_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import call_y2t_handler
+        await call_y2t_handler(client, query.message)
+
+    elif data == "cmd_ytm_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import call_ytm_handler
+        await call_ytm_handler(client, query.message)
+
+    elif data == "cmd_cookies_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import call_cookies_handler
+        await call_cookies_handler(client, query.message)
+
+    elif data == "cmd_stop_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import stop_upload_cmd
+        await stop_upload_cmd(client, query.message)
+
+    elif data == "cmd_clean_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import clean_command
+        await clean_command(client, query.message)
+
+    elif data == "cmd_id_":
+        await query.answer()
+        from Extractor.modules.uploader_hub import id_command
+        await id_command(client, query.message)
 
     elif query.data == "v1_":
         

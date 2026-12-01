@@ -6,10 +6,14 @@ import re
 import sys
 from typing import Dict, List
 
-# 1. Inject ~/scripts into sys.path (Termux / custom scripts support)
+# 1. Inject ~/scripts and project uploader/ into sys.path
 _SCRIPTS_DIR = os.path.expanduser("~/scripts")
 if os.path.isdir(_SCRIPTS_DIR) and _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+
+_UPLOADER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploader"))
+if os.path.isdir(_UPLOADER_DIR) and _UPLOADER_DIR not in sys.path:
+    sys.path.append(_UPLOADER_DIR)
 
 # 2. Load external bot_loop_fix if available; otherwise apply built-in Python 3.14 loop fix
 try:

@@ -2,6 +2,9 @@
 .env
 *.session
 *.session-journal
+youtube_cookies.txt
+local_bot_db.json
+custom_thumb.jpg
 
 # Python artifacts
 __pycache__/
@@ -14,12 +17,16 @@ venv/
 
 # Runtime logs & extracted outputs
 log.txt*
+logs.txt*
 *.log
 sessions/
 downloads/
+temp_zip_*/
 *.mp4
 *.mkv
 *.webm
+*.mp3
+*.m4a
 *.pdf
 *.jpg
 !img/*.jpg

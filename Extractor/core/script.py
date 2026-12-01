@@ -1,4 +1,4 @@
-"""Message templates and media list for Extractor."""
+"""Modern, clean UI templates and A-to-Z command guides for AllInOne-TxtExtractor."""
 
 import config
 from config import ADMIN_BOT_USERNAME  # noqa: F401
@@ -12,44 +12,120 @@ IMG = [
 ]
 
 START_TXT = """
-**Hello** {},
+✨ **Welcome, {}!**
 
-**Welcome to the All-in-One TXT Extractor & Forwarder Bot.**
-Use the buttons below or run direct commands (`/help` for full command list) to extract course links, generate `.txt` files, or forward channel messages.
+🤖 **All-in-One TXT Extractor & DRM Uploader Bot**
+
+<blockquote>Everything in one place — extract course `.txt` lists from 25+ coaching apps, decrypt & upload videos/PDFs directly from `.txt`, convert batches to HTML/YouTube/TXT, or forward channel posts safely.</blockquote>
+
+👇 **Choose a module from the dashboard below:**
+"""
+
+MODES_TXT = """
+📥 **TXT EXTRACTORS HUB**
+
+<blockquote>Choose between <b>Login Mode</b> (25+ coaching platforms) or <b>Without-Login Mode</b> (PW, AppX, Classplus).</blockquote>
+"""
+
+CUSTOM_TXT = """
+🔏 **WITHOUT-LOGIN EXTRACTORS**
+
+<blockquote>Extract batches without login credentials (Admin / Premium access).</blockquote>
+"""
+
+MANUAL_TXT = """
+🔑 **LOGIN EXTRACTORS — PAGE 1 (POPULAR APPS)**
+
+<blockquote>Tap any platform below to start extraction, or tap <b>More Apps (Page 2)</b> for additional coaching platforms.</blockquote>
+"""
+
+MORE_APPS_TXT = """
+📚 **MORE COACHING EXTRACTORS — PAGE 2**
+
+<blockquote>Patched coaching extractors with safe credential parsing, fixed URL queries, AES decryption & summary stats.</blockquote>
+"""
+
+UPLOADER_MENU_TXT = """
+🎬 **TXT-TO-VIDEO / PDF DRM UPLOADER**
+
+<blockquote>Send any <b>.txt batch file</b> or a <b>direct video/PDF URL</b> right here in private chat to automatically download & upload with quality selection, DRM decryption, thumbnail, watermark & auto-topic sorting!</blockquote>
+
+• Use **⚙️ Uploader Settings** to configure quality (`144p`–`1080p`), caption style, thumbnail, watermark & platform tokens.
+• Use `/stop` anytime to cancel an active upload or `/clean` to free temp storage.
+"""
+
+CONVERTERS_MENU_TXT = """
+🧰 **CONVERTERS & YOUTUBE SUITE**
+
+<blockquote>Convert batches to interactive HTML players, build `.txt` files from text or YouTube playlists, download YouTube audio, and manage cookies.</blockquote>
+
+Tap a tool below to launch it immediately:
+"""
+
+TOOLS_MENU_TXT = """
+📨 **FORWARDER, BROADCAST & UTILITIES**
+
+<blockquote>Safely copy message ranges between channels, broadcast announcements to bot users, check your ID/plan, or monitor system stats.</blockquote>
 """
 
 HELP_TXT = """
-**Available Commands — All-in-One Extractor Bot**
+📖 **COMPLETE A–Z COMMANDS DIRECTORY**
 
-**Core & AppX / Modern Extractors:**
-• `/start` — Interactive extractor menu
-• `/appx`, `/appxm`, `/apiv1`, `/appxotp`, `/getapi` — AppX v1–v4 & API Finder
-• `/cp`, `/cpd` — Classplus extractors
-• `/pw` — Physics Wallah
-• `/cw` — Careerwill
-• `/adda` — Adda247
-• `/iq` — StudyIQ
-• `/kd` — KD Campus / KD Live
-• `/khan` — Khan GS
-• `/exampur` — Exampur
-• `/utk`, `/utkarsh` — Utkarsh
-• `/my` — MyPathshala
-• `/rgvikramjeet` — RG Vikramjeet
+**A–C**
+• `/adda` — Adda247 Extractor
+• `/add` / `/add_premium` — Add authorized/premium user (Admin)
+• `/announce` — Forward announcement to all users (Admin)
+• `/apiv1` / `/appx` / `/appxm` — AppX v1–v4 Extractors
+• `/appxotp` — AppX OTP Login Extractor
+• `/bforward` / `/broadcast` — Broadcast to bot users (Admin)
+• `/broadusers` — List uploader broadcast users (Admin)
+• `/chk_premium` — Check premium status
+• `/clean` — Delete temporary downloaded media (Admin)
+• `/cookies` / `/getcookies` — Set / fetch YouTube cookies
+• `/cp` / `/cpd` — Classplus & Classplus Direct Extractors
+• `/cw` — Careerwill Extractor
 
-**Patched Legacy Extractors (txtExtractor-master):**
-• `/txt` — Ankit With Rojgar / Last Exam / Mission Institute (Safe AES + Summary)
-• `/e1` — E1 Coaching
-• `/vidya` — Vidya Bihar
-• `/ocean` — Ocean Gurukul
-• `/winners` — The Winners Institute
-• `/mgconcept` — Mgconcept
-• `/samyak` — Samyak IAS
+**E–M**
+• `/e1` — E1 Coaching Extractor
+• `/eval` / `/sh` — Owner shell/eval tools
+• `/exampur` — Exampur Extractor
+• `/forward` / `/cforward` — Safe Channel Range Forwarder
+• `/getapi` — Search AppX API hosts
+• `/help` — Show this A–Z command guide
+• `/id` / `/info` — Show your Telegram ID & role
+• `/iq` — StudyIQ Extractor
+• `/kd` — KD Campus / KD Live Extractor
+• `/khan` — Khan GS Extractor
+• `/log` / `/logs` — Download bot log file (Admin)
+• `/mgconcept` — Mgconcept Extractor
+• `/my` — MyPathshala Extractor
+• `/myplan` / `/plan` — View active subscription
 
-**Utilities & Admin:**
-• `/forward` — Channel-to-channel safe message range forwarder
-• `/broadcast`, `/bforward`, `/announce` — Owner broadcast tools
-• `/add_premium`, `/remove_premium`, `/myplan`, `/chk_premium`, `/premium_users`
-• `/stats`, `/log`, `/restart`, `/eval`, `/sh`
+**O–S**
+• `/ocean` — Ocean Gurukul Extractor
+• `/origin` / `/ologin` / `/odebug` — Origin / Graphy Extractor
+• `/ping` / `/status` — System CPU, RAM, Disk & Uptime
+• `/premium_users` / `/users` — List authorized users (Admin)
+• `/pw` — Physics Wallah Extractor
+• `/remove` / `/remove_premium` — Revoke user access (Admin)
+• `/reset` / `/restart` — Restart bot process (Admin)
+• `/rgvikramjeet` — RG Vikramjeet Extractor
+• `/samyak` — Samyak IAS Extractor
+• `/settings` — Interactive Uploader Settings Panel
+• `/start` — Open Main A–Z Dashboard
+• `/stats` — Bot user & premium statistics
+• `/stop` — Cancel active download/upload
+
+**T–Y**
+• `/t2h` — Convert `.txt` batch to interactive HTML player
+• `/t2t` — Convert pasted text into `.txt` file
+• `/txt` — Patched RWA / Last Exam / Mission Extractor (Safe AES + Summary)
+• `/upload` — Uploader quick guide (or send any `.txt` file directly!)
+• `/utk` / `/utkarsh` — Utkarsh Extractor
+• `/vidya` — Vidya Bihar Extractor
+• `/winners` — The Winners Institute Extractor
+• `/y2t` — Extract YouTube playlist/channel to `.txt`
+• `/ytm` — Download YouTube audio as `.mp3`
 """
 
 FORCE_MSG = """
@@ -58,25 +134,8 @@ FORCE_MSG = """
 Please join the updates channel first, then send `/start` again.
 """
 
-MODES_TXT = """
-**Welcome to Mode Selection.**
-Choose between **Login Mode** or **Without Login Mode**.
-"""
-
-CUSTOM_TXT = """
-**WITHOUT LOGIN MODE**
-
-Extract courses without login credentials (requires premium/owner access).
-"""
-
-MANUAL_TXT = """
-**LOGIN MODE**
-
-Choose an app below or use its slash command directly (`/help` for all commands).
-"""
-
 PLANS_TXT = """
-**PREMIUM PLANS**
+💳 **PREMIUM PLANS**
 
 Contact the bot owner for premium access and plan activation.
 """
