@@ -4,14 +4,17 @@ import logging
 import os
 from logging.handlers import RotatingFileHandler
 
-# Apply Python 3.14 event loop fix, ~/scripts path, and optional tgcrypto before Pyrogram import
+# Apply Python 3.14 event loop fix, ~/scripts path, Pyrofork guard, and optional tgcrypto
 from Extractor.core import compat  # noqa: F401
-from Extractor.core.compat import ensure_event_loop
+from Extractor.core.compat import USING_NATIVE_PYROFORK_LISTEN, ensure_event_loop
 
-try:
-    import pyromod  # noqa: F401
-    from pyromod import listen  # noqa: F401
-except Exception:
+if not USING_NATIVE_PYROFORK_LISTEN:
+    try:
+        import pyromod  # noqa: F401
+        from pyromod import listen  # noqa: F401
+    except Exception:
+        listen = None
+else:
     listen = None
 
 from collections import defaultdict
@@ -20,14 +23,9 @@ from config import API_HASH, API_ID, BOT_TOKEN
 
 
 def _patch_pyromod_listeners(client) -> None:
-    """Fix pyromod 3.x + pyrofork 2.3.x ListenerTypes KeyError.
-
-    Pyrofork initializes `client.listeners` with `pyrogram.enums.ListenerTypes`,
-    while pyromod 3.x looks up `pyromod.types.ListenerTypes` keys. Converting
-    `client.listeners` to `defaultdict(list)` and seeding both enum sets ensures
-    both `MessageHandler.check` and `client.listen()` / `client.ask()` work
-    seamlessly without `KeyError: <ListenerTypes.MESSAGE: 'message'>`.
-    """
+    """Safely normalize client.listeners when external pyromod is active (no-op on native Pyrofork)."""
+    if USING_NATIVE_PYROFORK_LISTEN:
+        return
     existing = getattr(client, "listeners", None)
     listeners = defaultdict(list)
     if isinstance(existing, dict):

@@ -42,8 +42,36 @@ def ensure_event_loop() -> asyncio.AbstractEventLoop:
     return loop
 
 
-# Ensure a default event loop exists at import time for Pyrogram / Pyromod on Python 3.14
+# Ensure a default event loop exists at import time for Pyrogram / Pyrofork on Python 3.14
 ensure_event_loop()
+
+
+def install_pyrofork_pyromod_guard() -> bool:
+    """Prevent external `pyromod` from double-patching Pyrofork's native listen/ask engine.
+
+    Pyrofork 2.3.x includes native `Client.listen()` and `Client.ask()` support.
+    Importing external `pyromod` on top of Pyrofork double-wraps `MessageHandler`,
+    causing `KeyError: <ListenerTypes.MESSAGE>` and `RecursionError` on every update.
+    Returns True if Pyrofork native listen was detected and guarded.
+    """
+    try:
+        import types
+        from pyrogram import Client as _PyroClient
+
+        if hasattr(_PyroClient, "listen"):
+            if "pyromod" not in sys.modules:
+                shim = types.ModuleType("pyromod")
+                listen_shim = types.ModuleType("pyromod.listen")
+                shim.listen = listen_shim
+                sys.modules["pyromod"] = shim
+                sys.modules["pyromod.listen"] = listen_shim
+            return True
+    except Exception:
+        pass
+    return False
+
+
+USING_NATIVE_PYROFORK_LISTEN = install_pyrofork_pyromod_guard()
 
 # 3. Optional tgcrypto fallback (avoids ModuleNotFoundError on Termux / Python 3.14)
 try:

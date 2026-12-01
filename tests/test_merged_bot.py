@@ -171,6 +171,24 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertEqual(bot_app.listeners[_FakeListenerTypes.MESSAGE], [])
         self.assertEqual(bot_app.listeners[_FakeListenerTypes.CALLBACK_QUERY], [])
 
+        # Verify Pyrofork native-listen guard shims pyromod cleanly
+        orig_pyromod = sys.modules.pop("pyromod", None)
+        orig_pyromod_listen = sys.modules.pop("pyromod.listen", None)
+        try:
+            bot_app.__class__.listen = AsyncMock()
+            self.assertTrue(compat.install_pyrofork_pyromod_guard())
+            self.assertIn("pyromod", sys.modules)
+            self.assertIn("pyromod.listen", sys.modules)
+        finally:
+            if hasattr(bot_app.__class__, "listen"):
+                delattr(bot_app.__class__, "listen")
+            sys.modules.pop("pyromod", None)
+            sys.modules.pop("pyromod.listen", None)
+            if orig_pyromod is not None:
+                sys.modules["pyromod"] = orig_pyromod
+            if orig_pyromod_listen is not None:
+                sys.modules["pyromod.listen"] = orig_pyromod_listen
+
         self.assertEqual(Easy_F.hrb(1024), "1.00KiB")
         self.assertTrue(callable(p_bar.progress_bar))
         self.assertIsNotNone(up_db_mod.db)

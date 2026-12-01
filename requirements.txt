@@ -1,6 +1,5 @@
-# Telegram
+# Telegram (pyrofork includes native listen/ask — do not install pyromod alongside pyrofork)
 pyrofork>=2.3.41
-pyromod>=1.5
 tgcrypto>=1.2.5
 
 # Database
