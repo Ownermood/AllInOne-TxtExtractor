@@ -1,0 +1,25 @@
+# Environment & secrets
+.env
+*.session
+*.session-journal
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+venv/
+.venv/
+
+# Runtime logs & extracted outputs
+log.txt*
+*.log
+sessions/
+downloads/
+*.mp4
+*.mkv
+*.webm
+*.pdf
+*.jpg
+!img/*.jpg

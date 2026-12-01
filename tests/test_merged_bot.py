@@ -1,0 +1,280 @@
+"""Unit and smoke tests for AllInOne-TxtExtractor merged bot."""
+
+import ast
+import asyncio
+from base64 import b64encode
+import glob
+import importlib
+import os
+import re
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+
+def _install_pyrogram_stub_if_missing():
+    """Install a minimal pyrogram stub only when pyrogram is not installed in the test environment."""
+    try:
+        import pyrogram  # noqa: F401
+        return
+    except ImportError:
+        pass
+
+    pyrogram_mod = types.ModuleType("pyrogram")
+    errors_mod = types.ModuleType("pyrogram.errors")
+    types_mod = types.ModuleType("pyrogram.types")
+    session_mod = types.ModuleType("pyrogram.session")
+
+    class _Filter:
+        def __and__(self, _other):
+            return self
+
+        def __or__(self, _other):
+            return self
+
+        def __invert__(self):
+            return self
+
+    class _Filters:
+        private = _Filter()
+        incoming = _Filter()
+        text = _Filter()
+        document = _Filter()
+
+        def command(self, *_args, **_kwargs):
+            return _Filter()
+
+        def user(self, *_args, **_kwargs):
+            return _Filter()
+
+        def chat(self, *_args, **_kwargs):
+            return _Filter()
+
+        def regex(self, *_args, **_kwargs):
+            return _Filter()
+
+    class _Client:
+        is_connected = False
+
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+
+        def on_message(self, *_args, **_kwargs):
+            return lambda fn: fn
+
+        def on_callback_query(self, *_args, **_kwargs):
+            return lambda fn: fn
+
+    class _FloodWait(Exception):
+        def __init__(self, value=0):
+            super().__init__(str(value))
+            self.value = value
+            self.x = value
+
+    pyrogram_mod.Client = _Client
+    pyrogram_mod.filters = _Filters()
+    pyrogram_mod.idle = AsyncMock()
+    errors_mod.FloodWait = _FloodWait
+    errors_mod.UserNotParticipant = Exception
+    errors_mod.InputUserDeactivated = Exception
+    errors_mod.UserIsBlocked = Exception
+    errors_mod.PeerIdInvalid = Exception
+    errors_mod.RPCError = Exception
+    types_mod.Message = MagicMock
+    types_mod.User = MagicMock
+    types_mod.CallbackQuery = MagicMock
+    types_mod.InlineKeyboardButton = MagicMock
+    types_mod.InlineKeyboardMarkup = MagicMock
+    session_mod.Session = MagicMock
+
+    sys.modules["pyrogram"] = pyrogram_mod
+    sys.modules["pyrogram.errors"] = errors_mod
+    sys.modules["pyrogram.types"] = types_mod
+    sys.modules["pyrogram.session"] = session_mod
+
+
+_install_pyrogram_stub_if_missing()
+
+
+class TestStaticIntegrity(unittest.TestCase):
+    """Ensure every Python file compiles cleanly and has no legacy Python 3.14 / Pyrogram v1 traps."""
+
+    def test_all_python_files_parse_cleanly(self):
+        py_files = sorted(glob.glob(os.path.join(ROOT_DIR, "**", "*.py"), recursive=True))
+        self.assertGreaterEqual(len(py_files), 40)
+        for path in py_files:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                source = f.read()
+            ast.parse(source, filename=path)
+
+    def test_no_filters_edited_or_hard_tgcrypto_or_secrets(self):
+        py_files = sorted(glob.glob(os.path.join(ROOT_DIR, "**", "*.py"), recursive=True))
+        for path in py_files:
+            if path.endswith("test_merged_bot.py"):
+                continue
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+            tree = ast.parse(txt, filename=path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and node.attr == "edited":
+                    if isinstance(node.value, ast.Name) and node.value.id == "filters":
+                        self.fail(f"Found deprecated filters.edited in {path}")
+            self.assertIsNone(
+                re.search(r"^import\s+tgcrypto\b", txt, re.M),
+                f"Found unguarded top-level `import tgcrypto` in {path}",
+            )
+            self.assertIsNone(
+                re.search(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b", txt),
+                f"Found hardcoded Telegram bot token in {path}",
+            )
+            self.assertNotIn("mongodb+srv://", txt, f"Found hardcoded Mongo URI in {path}")
+
+    def test_all_modules_discovered(self):
+        from Extractor.modules import ALL_MODULES
+
+        expected = {
+            "start", "txt", "forward", "utils_cmd", "broadcast", "plans", "stats",
+            "appex_v1", "appex_v2", "appex_v3", "appex_v4", "classplus", "cpd",
+            "pw", "careerwill", "adda", "iq", "kdlive", "khan", "exampur", "utk",
+            "mypathshala", "rg_vikramjeet", "e1", "vidya", "ocean", "winners",
+            "mgconcept", "sam", "findapi", "getappxotp", "freeappx", "freecp", "freepw",
+        }
+        missing = expected - set(ALL_MODULES)
+        self.assertEqual(missing, set(), f"Missing merged modules: {missing}")
+
+
+class TestCompatAndDatabase(unittest.TestCase):
+    def test_compat_event_loop_and_sanitize(self):
+        from Extractor.core.compat import ensure_event_loop, extract_from_txt, sanitize_filename
+
+        loop = ensure_event_loop()
+        self.assertFalse(loop.is_closed())
+        self.assertEqual(sanitize_filename("Ch: 01 / Intro?*", "def"), "Ch_01_Intro")
+        self.assertEqual(sanitize_filename("   ", "fallback"), "fallback")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "sample.txt")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("Lec1:https://example.com/v1.m3u8\n")
+                f.write("Notes:https://example.com/n1.pdf\n")
+                f.write("Link:https://example.com/page\n")
+            summary = extract_from_txt(p)
+            self.assertEqual(summary["total"], 3)
+            self.assertEqual(len(summary["videos"]), 1)
+            self.assertEqual(len(summary["pdfs"]), 1)
+            self.assertEqual(len(summary["others"]), 1)
+
+    def test_mongo_in_memory_fallback(self):
+        from Extractor.core.mongo import plans_db, usersdb
+
+        async def _run():
+            await usersdb.add_user(101)
+            self.assertTrue(await usersdb.get_user(101))
+            await usersdb.del_user(101)
+            self.assertFalse(await usersdb.get_user(101))
+
+            await plans_db.add_premium(202, "2099-01-01")
+            self.assertIn(202, await plans_db.premium_users())
+            await plans_db.remove_premium(202)
+            self.assertNotIn(202, await plans_db.premium_users())
+
+        asyncio.run(_run())
+
+
+class TestGeminiMergedPatches(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if "requests" not in sys.modules:
+            try:
+                import requests  # noqa: F401
+            except ImportError:
+                req_mod = types.ModuleType("requests")
+                req_mod.get = MagicMock()
+                req_mod.post = MagicMock()
+                sys.modules["requests"] = req_mod
+        if "Crypto" not in sys.modules:
+            try:
+                import Crypto  # noqa: F401
+            except ImportError:
+                crypto_mod = types.ModuleType("Crypto")
+                cipher_mod = types.ModuleType("Crypto.Cipher")
+                util_mod = types.ModuleType("Crypto.Util")
+                pad_mod = types.ModuleType("Crypto.Util.Padding")
+                cipher_mod.AES = MagicMock()
+                pad_mod.unpad = lambda x, _bs: x
+                sys.modules["Crypto"] = crypto_mod
+                sys.modules["Crypto.Cipher"] = cipher_mod
+                sys.modules["Crypto.Util"] = util_mod
+                sys.modules["Crypto.Util.Padding"] = pad_mod
+
+    def test_txt_parse_credentials_and_fetch_topics(self):
+        txt_mod = importlib.import_module("Extractor.modules.txt")
+
+        self.assertEqual(
+            txt_mod.parse_login_credentials("user@mail.com*p@ss*word"),
+            ("user@mail.com", "p@ss*word"),
+        )
+        self.assertEqual(txt_mod.parse_login_credentials("no_star_here"), (None, None))
+        self.assertEqual(txt_mod.parse_login_credentials("user*"), (None, None))
+
+        with patch.object(txt_mod.requests, "get") as mock_get:
+            txt_mod.fetch_topics_response("rozgarapinew.teachx.in", "12", "34", {"Auth-Key": "appxapi"})
+            mock_get.assert_called_once_with(
+                "https://rozgarapinew.teachx.in/get/alltopicfrmlivecourseclass?courseid=12&subjectid=34",
+                headers={"Auth-Key": "appxapi"},
+                timeout=25,
+            )
+
+    def test_txt_write_and_summarize(self):
+        txt_mod = importlib.import_module("Extractor.modules.txt")
+        items = [
+            {"Title": "Day 01 : Algebra & Geometry", "download_link": "https://cdn.example.com/class1.m3u8"},
+            {"Title": "Notes 01", "pdf_link": "https://cdn.example.com/notes.pdf"},
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path, summary = txt_mod.write_decrypted_txt_and_summarize(
+                "rozgarapinew.teachx.in", "Maths Batch", items, out_dir=tmp
+            )
+            self.assertIsNotNone(out_path)
+            self.assertTrue(os.path.exists(out_path))
+            with open(out_path, encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("https://cdn.example.com/class1.m3u8", content)
+            self.assertIn("https://cdn.example.com/notes.pdf", content)
+            self.assertEqual(summary["total"], 2)
+            self.assertEqual(len(summary["videos"]), 1)
+            self.assertEqual(len(summary["pdfs"]), 1)
+
+    def test_safe_forward_range(self):
+        fwd_mod = importlib.import_module("Extractor.modules.forward")
+
+        async def _run():
+            msg10 = MagicMock(empty=False)
+            msg10.copy = AsyncMock(return_value=MagicMock())
+            msg11 = MagicMock(empty=True)
+            msg12 = MagicMock(empty=False)
+            msg12.copy = AsyncMock(return_value=MagicMock())
+
+            client = MagicMock()
+            mapping = {10: msg10, 11: msg11, 12: msg12}
+            client.get_messages = AsyncMock(side_effect=lambda _chat, mid: mapping.get(mid))
+
+            # Intentionally reversed start/end to verify min/max normalization
+            count = await fwd_mod.safe_forward_range(client, -1001, -1002, 12, 10)
+            self.assertEqual(count, 2)
+            msg10.copy.assert_awaited_once_with(-1002)
+            msg12.copy.assert_awaited_once_with(-1002)
+
+        asyncio.run(_run())
+
+
+if __name__ == "__main__":
+    unittest.main()

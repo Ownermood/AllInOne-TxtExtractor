@@ -1,0 +1,92 @@
+"""Unified configuration for AllInOne-TxtExtractor.
+
+Loads values from environment variables (and `.env` if present).
+Exposes both module-level constants (used by Extractor/LUCIFER modules)
+and `Config` class attributes (used by legacy txtExtractor plugins).
+"""
+
+import os
+from os import getenv
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+
+def _env_int(name: str, default: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_int_list(name: str, default: str = "") -> list[int]:
+    raw = os.environ.get(name, default).replace(",", " ").strip()
+    result: list[int] = []
+    for token in raw.split():
+        try:
+            result.append(int(token))
+        except ValueError:
+            continue
+    return result
+
+
+# Telegram API credentials (required at runtime)
+API_ID = _env_int("API_ID", 0)
+API_HASH = getenv("API_HASH", "").strip()
+BOT_TOKEN = getenv("BOT_TOKEN", "").strip()
+
+# Bot branding & identity
+BOT_USERNAME = getenv("BOT_USERNAME", "").strip()
+ADMIN_BOT_USERNAME = getenv("ADMIN_BOT_USERNAME", BOT_USERNAME.lstrip("@")).strip()
+BOT_TEXT = getenv("BOT_TEXT", "All-in-One Extractor Bot").strip()
+THUMB_URL = getenv("THUMB_URL", "").strip()
+join = getenv("JOIN_TEXT", "").strip()
+
+# Access control & channels
+OWNER_ID = _env_int("OWNER_ID", 0)
+SUDO_USERS = _env_int_list("SUDO_USERS")
+if OWNER_ID and OWNER_ID not in SUDO_USERS:
+    SUDO_USERS.append(OWNER_ID)
+
+AUTH_USERS_STR = getenv("AUTH_USERS", "").strip()
+AUTH_USERS = _env_int_list("AUTH_USERS")
+for uid in SUDO_USERS:
+    if uid not in AUTH_USERS:
+        AUTH_USERS.append(uid)
+
+# Channels & logs (0 means disabled)
+CHANNEL_ID = _env_int("CHANNEL_ID", 0)
+CHANNEL_ID2 = _env_int("CHANNEL_ID2", CHANNEL_ID)
+PREMIUM_LOGS = _env_int("PREMIUM_LOGS", CHANNEL_ID)
+FORCE_CHANNEL = getenv("FORCE_CHANNEL", "").strip()
+
+# Optional MongoDB connection string (falls back to in-memory store if empty)
+MONGO_URL = getenv("MONGO_URL", "").strip()
+
+# Optional Unsplash credentials
+UNSPLASH_ACCESS_KEY = getenv("UNSPLASH_ACCESS_KEY", "").strip()
+UNSPLASH_QUERY = getenv("UNSPLASH_QUERY", "minimal abstract").strip()
+
+# Command prefixes & web keep-alive port
+PREFIXES = ["/", "~", "?", "!"]
+PORT = _env_int("PORT", 8080)
+ENABLE_KEEP_ALIVE = getenv("ENABLE_KEEP_ALIVE", "1").strip().lower() not in ("0", "false", "no")
+
+
+class Config:
+    """Legacy Config class interface for txtExtractor-master compatibility."""
+
+    BOT_TOKEN = BOT_TOKEN
+    API_ID = API_ID
+    API_HASH = API_HASH
+    AUTH_USERS = AUTH_USERS_STR or ",".join(str(x) for x in AUTH_USERS)
+    OWNER_ID = OWNER_ID
+    CHANNEL_ID = CHANNEL_ID
+    PREMIUM_LOGS = PREMIUM_LOGS
+    MONGO_URL = MONGO_URL
