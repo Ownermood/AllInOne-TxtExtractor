@@ -569,7 +569,7 @@ async def _run_origin_engine(
                 if tid:
                     topic_index.append((sec_name, tid))
 
-    stats = {"completed": 0, "failed": 0}
+    stats = {"completed": 0, "failed": 0, "skipped_drm": 0}
     failed_items: list[tuple[str, dict[str, Any]]] = []
     stat_lock = asyncio.Lock()
 
@@ -648,14 +648,30 @@ async def _run_origin_engine(
                     except Exception:
                         pass
                     return
-                store.add_history(user_id, title, sec_name, batch_name, q_lbl, "Failed")
-                async with stat_lock:
-                    stats["failed"] += 1
-                    failed_items.append((sec_name, lec))
-                try:
-                    await status_msg.edit_text(f"❌ {title}\nFailed: {exc}")
-                except Exception:
-                    pass
+                err_text = str(exc)
+                is_protected = any(
+                    marker in err_text.lower()
+                    for marker in ("drm protection", "incorrect aes key length", "sample-aes", "widevine")
+                )
+                if is_protected:
+                    store.add_history(user_id, title, sec_name, batch_name, q_lbl, "Skipped (Protected/DRM)")
+                    async with stat_lock:
+                        stats["skipped_drm"] += 1
+                    try:
+                        await status_msg.edit_text(
+                            f"⏭️ {title}\nSkipped (Protected / DRM-encrypted stream — continuing batch)"
+                        )
+                    except Exception:
+                        pass
+                else:
+                    store.add_history(user_id, title, sec_name, batch_name, q_lbl, "Failed")
+                    async with stat_lock:
+                        stats["failed"] += 1
+                        failed_items.append((sec_name, lec))
+                    try:
+                        await status_msg.edit_text(f"❌ {title}\nFailed: {exc}")
+                    except Exception:
+                        pass
             finally:
                 shutil.rmtree(job_dir, ignore_errors=True)
 
@@ -677,9 +693,13 @@ async def _run_origin_engine(
             f"Batch: {batch_name}\nStatus: Completed"
         )
     else:
+        skipped_line = (
+            f"\nSkipped (Protected/DRM): {stats['skipped_drm']}" if stats["skipped_drm"] else ""
+        )
         done_text = (
             f"Download Summary\n{DIV}\nBatch: {batch_name}\n"
-            f"Total tasks: {total}\nCompleted tasks: {stats['completed']}\nFailed tasks: {stats['failed']}"
+            f"Total tasks: {total}\nCompleted tasks: {stats['completed']}\n"
+            f"Failed tasks: {stats['failed']}{skipped_line}"
         )
     rows: list[list[InlineKeyboardButton]] = []
     if failed_items:
