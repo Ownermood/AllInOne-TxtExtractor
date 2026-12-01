@@ -169,132 +169,279 @@ async def process_video(session, api_base, bi, si, sn, ti, tn, video, hdr1):
 
             
             
-THREADPOOL = ThreadPoolExecutor(max_workers=1000)
-@app.on_message(filters.command(["appxm"]))
+_APPX_SESSION_FILE = "appx_sessions.json"
 
-async def appex_v3_txt(app, message, api, name):
-    
-    api_base = api.replace("http://", "https://") if api.startswith(("http://", "https://")) else f"https://{api}"
-    app_name = api_base.replace("http://", " ").replace("https://", " ").replace("api.classx.co.in"," ").replace("api.akamai.net.in", " ").replace("apinew.teachx.in", " ").replace("api.cloudflare.net.in", " ").replace("api.appx.co.in", " ").replace("/", " ")
-    
-    
-    input1 = await app.ask(
-        message.chat.id,
-        f"🔐 **Login — {app_name.strip()}**\n\n"
-        "• 📱 **Mobile OTP:** Send 10-digit mobile number (e.g. `9876543210`)\n"
-        "• 🔑 **ID & Password:** Send `MOBILE*PASSWORD`\n"
-        "• 🎫 **Direct Token:** Paste your saved token",
+
+def _extract_userid_from_jwt(token: str) -> str:
+    """Decode JWT payload (without signature check) to extract numeric AppX userid."""
+    try:
+        parts = (token or "").strip().split(".")
+        if len(parts) >= 2:
+            payload_b64 = parts[1] + "=" * ((4 - len(parts[1]) % 4) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(payload_b64).decode("utf-8", "ignore"))
+            if isinstance(payload, dict):
+                for key in ("id", "userid", "user_id", "uid"):
+                    val = payload.get(key)
+                    if val is not None and str(val).strip():
+                        return str(val).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _read_appx_sessions() -> dict:
+    try:
+        if os.path.exists(_APPX_SESSION_FILE):
+            with open(_APPX_SESSION_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_appx_sessions(data: dict) -> None:
+    try:
+        with open(_APPX_SESSION_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except Exception:
+        pass
+
+
+def _get_saved_session(chat_id: int, api_base: str) -> dict | None:
+    return _read_appx_sessions().get(f"{chat_id}:{api_base}")
+
+
+def _save_appx_session(chat_id: int, api_base: str, userid: str, token: str, app_name: str) -> None:
+    data = _read_appx_sessions()
+    data[f"{chat_id}:{api_base}"] = {
+        "userid": str(userid),
+        "token": str(token),
+        "api_base": api_base,
+        "app_name": app_name.strip(),
+    }
+    _write_appx_sessions(data)
+
+
+def _clear_appx_session(chat_id: int, api_base: str) -> None:
+    data = _read_appx_sessions()
+    if f"{chat_id}:{api_base}" in data:
+        data.pop(f"{chat_id}:{api_base}", None)
+        _write_appx_sessions(data)
+
+
+def _fetch_my_courses(scraper, api_base: str, userid: str, headers: dict) -> tuple[list, str]:
+    """Fetch purchased courses trying mycoursev2 then mycourse fallback cleanly."""
+    last_err = ""
+    endpoints = [
+        f"{api_base}/get/mycoursev2?userid={userid}",
+        f"{api_base}/get/mycourse?userid={userid}",
+        f"{api_base}/get/mycourseweb?userid={userid}",
+    ]
+    for url in endpoints:
+        try:
+            resp = scraper.get(url, headers=headers, timeout=25)
+            body_text = (resp.text or "").strip()
+            if not body_text or body_text.startswith("<"):
+                last_err = f"HTTP {resp.status_code} (non-JSON response)"
+                continue
+            parsed = resp.json()
+            if isinstance(parsed, dict):
+                courses = parsed.get("data")
+                if isinstance(courses, list) and courses:
+                    return courses, ""
+                msg = parsed.get("message") or parsed.get("msg") or ""
+                if msg:
+                    last_err = str(msg)
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+    return [], last_err
+
+
+@app.on_message(filters.command(["appx_logout"]))
+async def appx_logout_cmd(_, message):
+    data = _read_appx_sessions()
+    prefix = f"{message.chat.id}:"
+    removed = [k for k in list(data.keys()) if k.startswith(prefix)]
+    for k in removed:
+        data.pop(k, None)
+    _write_appx_sessions(data)
+    await message.reply_text(f"✅ Cleared `{len(removed)}` saved AppX login session(s).")
+
+
+THREADPOOL = ThreadPoolExecutor(max_workers=1000)
+
+
+@app.on_message(filters.command(["appxm"]))
+async def appex_v3_txt(app, message, api="", name="AppX"):
+    if not api:
+        api_prompt = await app.ask(message.chat.id, "**Send AppX API Host**\nExample: `yesofficerapi.classx.co.in`")
+        api = (api_prompt.text or "").strip()
+        if not api:
+            return await message.reply_text("❌ Invalid API host.")
+
+    api_base = api.replace("http://", "https://").rstrip("/") if api.startswith(("http://", "https://")) else f"https://{api.rstrip('/')}"
+    app_name = (
+        api_base.replace("http://", " ")
+        .replace("https://", " ")
+        .replace("api.classx.co.in", " ")
+        .replace("api.akamai.net.in", " ")
+        .replace("apinew.teachx.in", " ")
+        .replace("api.cloudflare.net.in", " ")
+        .replace("api.appx.co.in", " ")
+        .replace("/", " ")
+        .strip()
+        or name
     )
 
-    raw_text = (input1.text or "").strip()
-    digits_only = raw_text.lstrip("+")
+    scraper = cloudscraper.create_scraper()
+    userid = ""
+    token = ""
+    raw_text = ""
+    courses: list = []
 
-    if "*" in raw_text:
-        email, password = raw_text.split("*", 1)
-        raw_url = f"{api_base}/post/userLogin"
-        headers = {
-            "Auth-Key": "appxapi",
-            "User-Id": "-2",
-            "Authorization": "",
-            "User_app_category": "",
-            "Language": "en",
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept-Encoding": "gzip, deflate",
-            "User-Agent": "okhttp/4.9.1",
-        }
-        data = {"email": email.strip(), "password": password.strip()}
-        userid = ""
-        token = ""
-
-        try:
-            response = requests.post(raw_url, data=data, headers=headers, timeout=25).json()
-            status = response.get("status")
-
-            if status == 200:
-                userid = str(response["data"]["userid"])
-                token = response["data"]["token"]
-            elif status == 203:
-                second_api_url = f"{api_base}/post/userLogin?extra_details=0"
-                second_headers = {
-                    "auth-key": "appxapi",
-                    "client-service": "Appx",
-                    "source": "website",
-                    "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-                    "accept": "*/*",
-                    "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
-                }
-                second_data = {
-                    "source": "website",
-                    "phone": email.strip(),
-                    "email": email.strip(),
-                    "password": password.strip(),
-                    "extra_details": "1",
-                }
-                second_response = requests.post(second_api_url, headers=second_headers, data=second_data, timeout=25).json()
-                if second_response.get("status") == 200:
-                    userid = str(second_response["data"]["userid"])
-                    token = second_response["data"]["token"]
-        except Exception as e:
-            print(f"An error occurred: {str(e)}")
-            return await message.reply_text("❌ Login failed. Please check credentials or try Mobile OTP login.")
-
-        if not token:
-            return await message.reply_text("❌ Login failed. Wrong ID/Password — try sending your 10-digit mobile number for OTP login.")
-
-        hdr1 = {
+    # 1. Try reusing saved login session first (so user doesn't need to re-login every time!)
+    saved = _get_saved_session(message.chat.id, api_base)
+    if saved and saved.get("token"):
+        s_token = str(saved["token"]).strip()
+        s_uid = str(saved.get("userid") or _extract_userid_from_jwt(s_token) or "1234")
+        s_hdr = {
             "Client-Service": "Appx",
             "source": "website",
             "Auth-Key": "appxapi",
-            "Authorization": token,
-            "User-ID": userid or "1234",
+            "Authorization": s_token,
+            "User-ID": s_uid,
         }
+        courses, _err = _fetch_my_courses(scraper, api_base, s_uid, s_hdr)
+        if courses:
+            userid, token, hdr1 = s_uid, s_token, s_hdr
+            await message.reply_text(
+                f"✅ **Auto-Logged In ({app_name})** using saved session (`User ID: {userid}`)\n"
+                "_(Send `/logout` anytime to switch account)_"
+            )
+        else:
+            _clear_appx_session(message.chat.id, api_base)
 
-    elif digits_only.isdigit() and 10 <= len(digits_only) <= 13:
-        mobile = digits_only[-10:]
-        otp_headers = {
-            "Client-Service": "Appx",
-            "Auth-Key": "appxapi",
-            "source": "website",
-            "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
-        }
-        try:
-            async with aiohttp.ClientSession() as otp_session:
-                async with otp_session.get(f"{api_base}/get/sendotp?phone={mobile}", headers=otp_headers) as resp:
-                    otp_resp = await resp.json(content_type=None)
-        except Exception as e:
-            return await message.reply_text(f"❌ Failed to send OTP: `{e}`")
-
-        if otp_resp.get("status") != 200:
-            err_msg = otp_resp.get("message") or otp_resp.get("msg") or str(otp_resp)
-            return await message.reply_text(f"❌ OTP send failed: `{err_msg}`")
-
-        otp_msg = await app.ask(
+    # 2. If no valid saved session, prompt for OTP / ID*Password / Direct Token login
+    if not courses:
+        input1 = await app.ask(
             message.chat.id,
-            f"✅ **OTP sent to `{mobile}`!**\n\nPlease enter the OTP you received:",
+            f"🔐 **Login — {app_name}**\n\n"
+            "• 📱 **Mobile OTP:** Send 10-digit mobile number (e.g. `9876543210`)\n"
+            "• 🔑 **ID & Password:** Send `MOBILE*PASSWORD`\n"
+            "• 🎫 **Direct Token:** Paste your saved token\n\n"
+            "_(Once logged in, your session is auto-saved so you won't need to login again!)_",
         )
-        otp_code = (otp_msg.text or "").strip()
 
-        verify_url = (
-            f"{api_base}/get/otpverify?useremail={mobile}&otp={otp_code}"
-            "&device_id=WebBrowser17267591437616qmd1cxx313&mydeviceid=&mydeviceid2="
-        )
-        try:
-            async with aiohttp.ClientSession() as otp_session:
-                async with otp_session.get(verify_url, headers=otp_headers) as vresp:
-                    vjson = await vresp.json(content_type=None)
-        except Exception as e:
-            return await message.reply_text(f"❌ OTP verification error: `{e}`")
+        raw_text = (input1.text or "").strip()
+        digits_only = raw_text.lstrip("+")
 
-        user_block = vjson.get("user") or vjson.get("data") or {}
-        if vjson.get("status") != 200 or not isinstance(user_block, dict) or not user_block.get("token"):
-            err_msg = vjson.get("message") or vjson.get("msg") or "Invalid or expired OTP"
-            return await message.reply_text(f"❌ OTP verification failed: `{err_msg}`")
+        if "*" in raw_text:
+            email, password = raw_text.split("*", 1)
+            raw_url = f"{api_base}/post/userLogin"
+            headers = {
+                "Auth-Key": "appxapi",
+                "User-Id": "-2",
+                "Authorization": "",
+                "User_app_category": "",
+                "Language": "en",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept-Encoding": "gzip, deflate",
+                "User-Agent": "okhttp/4.9.1",
+            }
+            data = {"email": email.strip(), "password": password.strip()}
 
-        token = str(user_block["token"])
-        userid = str(user_block.get("userid") or user_block.get("id") or "1234")
-        await message.reply_text(
-            f"✅ **OTP Login Successful!**\n\n🔑 Saved Token (reusable):\n`{token}`"
-        )
+            try:
+                response = requests.post(raw_url, data=data, headers=headers, timeout=25).json()
+                status = response.get("status")
+
+                if status == 200:
+                    userid = str(response["data"]["userid"])
+                    token = response["data"]["token"]
+                elif status == 203:
+                    second_api_url = f"{api_base}/post/userLogin?extra_details=0"
+                    second_headers = {
+                        "auth-key": "appxapi",
+                        "client-service": "Appx",
+                        "source": "website",
+                        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+                        "accept": "*/*",
+                        "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
+                    }
+                    second_data = {
+                        "source": "website",
+                        "phone": email.strip(),
+                        "email": email.strip(),
+                        "password": password.strip(),
+                        "extra_details": "1",
+                    }
+                    second_response = requests.post(second_api_url, headers=second_headers, data=second_data, timeout=25).json()
+                    if second_response.get("status") == 200:
+                        userid = str(second_response["data"]["userid"])
+                        token = second_response["data"]["token"]
+            except Exception as e:
+                print(f"An error occurred: {str(e)}")
+                return await message.reply_text("❌ Login failed. Please check credentials or try Mobile OTP login.")
+
+            if not token:
+                return await message.reply_text("❌ Login failed. Wrong ID/Password — try sending your 10-digit mobile number for OTP login.")
+
+        elif digits_only.isdigit() and 10 <= len(digits_only) <= 13:
+            mobile = digits_only[-10:]
+            otp_headers = {
+                "Client-Service": "Appx",
+                "Auth-Key": "appxapi",
+                "source": "website",
+                "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+            }
+            try:
+                async with aiohttp.ClientSession() as otp_session:
+                    async with otp_session.get(f"{api_base}/get/sendotp?phone={mobile}", headers=otp_headers) as resp:
+                        otp_resp = await resp.json(content_type=None)
+            except Exception as e:
+                return await message.reply_text(f"❌ Failed to send OTP: `{e}`")
+
+            if otp_resp.get("status") != 200:
+                err_msg = otp_resp.get("message") or otp_resp.get("msg") or str(otp_resp)
+                return await message.reply_text(f"❌ OTP send failed: `{err_msg}`")
+
+            otp_msg = await app.ask(
+                message.chat.id,
+                f"✅ **OTP sent to `{mobile}`!**\n\nPlease enter the OTP you received:",
+            )
+            otp_code = (otp_msg.text or "").strip()
+
+            verify_url = (
+                f"{api_base}/get/otpverify?useremail={mobile}&otp={otp_code}"
+                "&device_id=WebBrowser17267591437616qmd1cxx313&mydeviceid=&mydeviceid2="
+            )
+            try:
+                async with aiohttp.ClientSession() as otp_session:
+                    async with otp_session.get(verify_url, headers=otp_headers) as vresp:
+                        vjson = await vresp.json(content_type=None)
+            except Exception as e:
+                return await message.reply_text(f"❌ OTP verification error: `{e}`")
+
+            user_block = vjson.get("user") or vjson.get("data") or {}
+            if vjson.get("status") != 200 or not isinstance(user_block, dict) or not user_block.get("token"):
+                err_msg = vjson.get("message") or vjson.get("msg") or "Invalid or expired OTP"
+                return await message.reply_text(f"❌ OTP verification failed: `{err_msg}`")
+
+            token = str(user_block["token"]).strip()
+            userid = str(user_block.get("userid") or user_block.get("id") or _extract_userid_from_jwt(token) or "1234")
+            await message.reply_text(
+                f"✅ **OTP Login Successful!** Session saved.\n\n🔑 Token:\n`{token}`"
+            )
+
+        else:
+            token = raw_text
+            userid = _extract_userid_from_jwt(token)
+            if not userid:
+                return await message.reply_text(
+                    "❌ Could not read User ID from token. Please paste a valid JWT token or login with your 10-digit Mobile OTP."
+                )
+
         hdr1 = {
             "Client-Service": "Appx",
             "source": "website",
@@ -303,172 +450,160 @@ async def appex_v3_txt(app, message, api, name):
             "User-ID": userid,
         }
 
-    else:
-        userid = "extracted_userid_from_token"
-        token = raw_text
-        hdr1 = {
-            "Client-Service": "Appx",
-            "source": "website",
-            "Auth-Key": "appxapi",
-            "Authorization": token,
-            "User-ID": userid,
-        }
-        
-        
-        
-    scraper = cloudscraper.create_scraper() 
-    try:
-        mc1 = scraper.get(f"{api_base}/get/mycoursev2?userid={userid}", headers=hdr1).json()
-        
-        
-        
-    except json.JSONDecodeError as e:
-        print(f"JSON decode error: {str(e)}")
-        return await message.reply_text("Error decoding response from server. Please try again later.{e}")
-    except Exception as e:
-        print(f"An error occurred: {str(e)}")
-        return await message.reply_text("An error occurred while fetching your courses. Please try again later.{e}")
+        courses, fetch_err = _fetch_my_courses(scraper, api_base, userid, hdr1)
+        if not courses:
+            return await message.reply_text(
+                f"❌ Could not fetch courses for User ID `{userid}`.\n"
+                f"Reason: `{fetch_err or 'No purchased batches or expired token'}`\n\n"
+                "💡 Try logging in fresh with your **10-digit Mobile Number (OTP)**."
+            )
+
+        # Save verified session for automatic reuse!
+        _save_appx_session(message.chat.id, api_base, userid, token, app_name)
+
+    # 3. Display available batches cleanly
+    mc1 = {"data": courses}
     FFF = "𝗕𝗔𝗧𝗖𝗛 𝗜𝗗 ➤ 𝗕𝗔𝗧𝗖𝗛 𝗡𝗔𝗠𝗘\n\n"
-    valid_ids = []
+    valid_ids: list[str] = []
+    batch_meta: dict[str, dict] = {}
 
-    if "data" in mc1 and mc1["data"]:
-        for ct in mc1["data"]:
-            ci = ct.get("id")
-            cn = ct.get("course_name")
-            cp = ct.get("course_thumbnail")
-            start = ct.get("start_date")
-            end = ct.get("end_date")
-            pricing = ct.get("price")
-            FFF += f"**`{ci}`   -   `{cn}`**\n\n"
-            valid_ids.append(ci)
-    else:
-        try:
-            async with session.get(f"{api_base}/get/mycoursev2?userid={userid}", headers=hdr1) as res1:
-                j1 = await res1.json()
+    for ct in courses:
+        ci = str(ct.get("id", "")).strip()
+        if not ci:
+            continue
+        cn = str(ct.get("course_name", "Course"))
+        FFF += f"**`{ci}`   -   `{cn}`**\n\n"
+        valid_ids.append(ci)
+        batch_meta[ci] = {
+            "name": cn,
+            "thumb": ct.get("course_thumbnail", ""),
+            "start": ct.get("start_date", ""),
+            "end": ct.get("end_date", ""),
+            "price": ct.get("price", ""),
+        }
 
-                FFF = "COURSE-ID  -  COURSE NAME\n\n"
-                
-                valid_ids = []
-                if"data" in j1 and j1["data"]:
-                    for ct in j1["data"]:
-                    	i = ct.get("id")
-                    	cn = ct.get("course_name")
-                    	start = ct.get("start_date")
-                    	end = ct.get("end_date")
-                    	pricing = ct.get("price")
-                    	thumbnail = ct.get("course_thumbnail")
-                    	
-                    	FFF += f"**{i}   -   {cn}**\n\n"
-                    	valid_ids.append(i)
-                else:
-                	
-                	await message.reply_text("No course found in ID")
-                return
-        except json.JSONDecodeError as e:
-            print(f"JSON decode error: {str(e)}")
-            return await message.reply_text("Error decoding response from server. Please try again later.")
-        except Exception as e:
-            print(f"An error occurred: {str(e)}")
-            return await message.reply_text("NO BATCH PURCHASED")    
-
-    dl = (f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅for {app_name} \n {api_base}\n\n `{raw_text}` \n\n`{token}`\n{FFF}")
-    if len(FFF) <= 4096:
+    dl = f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅ for {app_name}\n{api_base}\n\n`{token}`\n{FFF}"
+    if len(FFF) <= 3500:
         await app.send_message(PREMIUM_LOGS, dl)
-        await app.send_message(PREMIUM_LOGS, f"`{token}`")
-        editable1 = await message.reply_text(f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅\n\n`{token}`\n{FFF}")      
+        await message.reply_text(f"✅ **{app_name} Batches (`{len(valid_ids)}`)**\n\n{FFF}")
     else:
         plain_FFF = FFF.replace("**", "").replace("`", "")
-        file_path = f"{app_name}.txt"
-        with open(file_path, "w") as file:
-            file.write(f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅for {app_name}\n\nToken: {token}\n\n{plain_FFF}")
-
+        file_path = f"{app_name}_batches.txt"
+        with open(file_path, "w", encoding="utf-8") as file:
+            file.write(f"Appx Login Success for {app_name}\n\nToken: {token}\n\n{plain_FFF}")
         await app.send_document(
             message.chat.id,
             document=file_path,
-            caption="Too many batches, so select batch IDs from the text file."
+            caption=f"✅ **{app_name}** — `{len(valid_ids)}` batches found! Pick Course IDs from this file.",
         )
         await app.send_document(PREMIUM_LOGS, document=file_path, caption="Too many batches.")
-    
-        editable1 = None
-
-# Ask for multiple batch IDs separated by '&'
-    input2 = await app.ask(message.chat.id, "**Send multiple Course IDs separated by '&' to Download or copy below text to download all batches**\n\n`" + "&".join(valid_ids) + "`")
-
-# Split the input into individual batch IDs
-    batch_ids = input2.text.strip().split("&")
-
-# Trim whitespace and filter invalid batch IDs
-    batch_ids = [batch.strip() for batch in batch_ids if batch.strip() in valid_ids]
-
-    if not batch_ids:
-        await message.reply_text("**Invalid Course ID(s). Please send valid Course IDs from the list.**")
-        await input2.delete(True)
-        if editable1:
-            await editable1.delete(True)
-        return
-
-    m1 = await message.reply_text("Processing your requested batches...")
-
-# Process each batch ID one by one
-    for raw_text2 in batch_ids:
-        m2 = await message.reply_text(f"Extracting batch `{raw_text2}`...")
-        start_time =time.time()
         try:
-            r = scraper.get(f"{api_base}/get/course_by_id?id={raw_text2}", headers=hdr1).json()
-        except json.JSONDecodeError as e:
-            print(f"JSON decode error: {str(e)}")
-            await message.reply_text("Error decoding response from server. Please try again later.")
+            os.remove(file_path)
+        except OSError:
+            pass
+
+    # 4. Continuous Multi-Batch Extraction Loop (extract as many TXTs as needed on ONE login!)
+    all_ids_preview = "&".join(valid_ids)
+    preview_block = f"`{all_ids_preview}`" if len(all_ids_preview) <= 1500 else "Type **`all`** to extract all batches"
+
+    first_round = True
+    while True:
+        if first_round:
+            prompt_text = (
+                "📥 **Send Course ID(s) to extract `.txt`**\n"
+                "• Single: `123` | Multiple: `123&456` | All: `all`\n"
+                "• Send `/done` to finish | `/logout` to clear saved login\n\n"
+                f"{preview_block}"
+            )
+            first_round = False
+        else:
+            prompt_text = (
+                "🔁 **Want another `.txt` from this account?**\n"
+                "• Send next Course ID(s) (e.g. `123` or `123&456` or `all`)\n"
+                "• Send `/done` to finish | `/logout` to switch account"
+            )
+
+        input2 = await app.ask(message.chat.id, prompt_text)
+        choice = (input2.text or "").strip()
+        lower_choice = choice.lower()
+
+        if lower_choice in ("/done", "done", "/cancel", "cancel", "exit", "stop"):
+            await message.reply_text("✅ **Session saved!** Next time you open this app, it will auto-login without OTP.")
+            return
+
+        if lower_choice in ("/logout", "logout"):
+            _clear_appx_session(message.chat.id, api_base)
+            await message.reply_text("🔓 **Logged out!** Saved session cleared for this app.")
+            return
+
+        if lower_choice == "all":
+            batch_ids = list(valid_ids)
+        else:
+            batch_ids = [b.strip() for b in choice.split("&") if b.strip() in valid_ids]
+
+        if not batch_ids:
+            await message.reply_text("❌ **Invalid Course ID(s).** Send valid IDs from the batch list above, or `/done` to exit.")
             continue
-        except Exception as e:
-            print(f"An error occurred: {str(e)}")
-            await message.reply_text("An error occurred while fetching the course details. Please try again later.")
-            continue
 
-        if not r.get("data"):
-            course_name = next((ct.get("course_name") for ct in mc1["data"] if ct.get("id") == raw_text2), "Course")
-            sanitized_course_name = course_name.replace(':', '_').replace('/', '_')
-        
-            await v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_base, sanitized_course_name, start_time, start, end, pricing, input2, m1, m2)
-            continue
+        m1 = await message.reply_text(f"⏳ Processing `{len(batch_ids)}` batch(es)...")
 
-        for i in r.get("data", []):
-            txtn = i.get("course_name")
-            filename = f"{raw_text2}_{txtn.replace(':', '_').replace('/', '_')}.txt"
+        for raw_text2 in batch_ids:
+            meta = batch_meta.get(raw_text2, {})
+            cp = meta.get("thumb", "")
+            start_d = meta.get("start", "")
+            end_d = meta.get("end", "")
+            pricing = meta.get("price", "")
+            m2 = await message.reply_text(f"📥 Extracting batch `{raw_text2}`...")
+            start_time = time.time()
 
-            if '/' in filename:
-                filename1 = filename.replace("/", "").replace(" ", "_")
-            else:
-                filename1 = filename
-            
-            async with aiohttp.ClientSession() as session:
-                with open(filename1, 'w') as f:
-                    try:
-                        r1 = await fetch(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
-            
-                        for subject in r1.get("data", []):
-                            si = subject.get("subjectid")
-                            sn = subject.get("subject_name")
+            try:
+                r = scraper.get(f"{api_base}/get/course_by_id?id={raw_text2}", headers=hdr1, timeout=25).json()
+            except Exception as e:
+                print(f"Course fetch error: {str(e)}")
+                await message.reply_text(f"❌ Error fetching batch `{raw_text2}`: `{e}`")
+                try:
+                    await m2.delete()
+                except Exception:
+                    pass
+                continue
 
-                            r2 = await fetch(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
-                            topics = sorted(r2.get("data", []), key=lambda x: x.get("topicid"))
+            if not isinstance(r, dict) or not r.get("data"):
+                course_name = meta.get("name", "Course")
+                sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
+                await v2_new(
+                    app, message, token, userid, hdr1, app_name, raw_text2, api_base,
+                    sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
+                )
+                continue
 
-                            tasks = [handle_course(session, api_base, raw_text2, si, sn, t, hdr1) for t in topics]
-                            all_data = await asyncio.gather(*tasks)
-                
-                            for data in all_data:
-                                if data:
-                                    f.writelines(data)
-        
-                    except Exception as e:
-                        print(f"An error occurred while processing the course: {str(e)}")
-                        await message.reply_text("An error occurred while processing the course. Please try again later.")
-                        continue
-                        
-                
-                end_time = time.time()
-                elapsed_time = end_time - start_time
-                print(f"Elapsed time: {elapsed_time:.1f} seconds")
-                np = filename1
+            for item in r.get("data", []):
+                txtn = str(item.get("course_name") or meta.get("name", "Course"))
+                safe_txtn = txtn.replace(":", "_").replace("/", "_").replace(" ", "_")
+                filename1 = f"{raw_text2}_{safe_txtn}.txt"
+
+                async with aiohttp.ClientSession() as session:
+                    with open(filename1, "w", encoding="utf-8") as f:
+                        try:
+                            r1 = await fetch(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
+                            for subject in r1.get("data", []):
+                                si = subject.get("subjectid")
+                                sn = subject.get("subject_name")
+
+                                r2 = await fetch(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
+                                topics = sorted(r2.get("data", []), key=lambda x: x.get("topicid"))
+
+                                tasks = [handle_course(session, api_base, raw_text2, si, sn, t, hdr1) for t in topics]
+                                all_data = await asyncio.gather(*tasks)
+
+                                for data_lines in all_data:
+                                    if data_lines:
+                                        f.writelines(data_lines)
+                        except Exception as e:
+                            print(f"An error occurred while processing the course: {str(e)}")
+                            await message.reply_text(f"❌ Error extracting `{txtn}`: `{e}`")
+                            continue
+
+                elapsed_time = time.time() - start_time
                 caption = (
                     f"࿇ ══━━ 🏦 ━━══ ࿇\n\n"
                     f"🌀 APP NAME : {app_name}\n"
@@ -478,32 +613,42 @@ async def appex_v3_txt(app, message, api, name):
                     f"🌐 JOIN US : {join}\n"
                     f"⌛ TIME TAKEN : {elapsed_time:.1f} seconds\n\n"
                     f"❄️ DATE : {time_new}"
-                )#  c_text = (
-                  #  f"**APP NAME: <b>{app_name}</b>**\n"
-                  #  f"**BatchName:** {raw_text2}_{txtn}\n"
-             #       f"**Validity Start:**{start}\n"
-                    #f"**Validity Ends:**{end}\n"
-              #      f"Elapsed time: {elapsed_time:.1f} seconds\n"
-              #      f"**Batch Price:** {pricing}\n"
-              #      f"**course_thumbnail:** <a href={cp}>Thumbnail</a>" )
-            
+                )
+
                 try:
-                    await input2.delete(True)
-                    await m1.delete(True)
-                    await m2.delete(True)
-                    await app.send_document(message.chat.id, filename1, caption=caption)
-                    await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
-                    
-            
+                    if os.path.exists(filename1) and os.path.getsize(filename1) > 0:
+                        await app.send_document(message.chat.id, filename1, caption=caption)
+                        await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
+                    else:
+                        course_name = meta.get("name", "Course")
+                        sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
+                        await v2_new(
+                            app, message, token, userid, hdr1, app_name, raw_text2, api_base,
+                            sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
+                        )
                 except Exception as e:
                     print(f"An error occurred while sending the document: {str(e)}")
-                
-                    course_name = next((ct.get("course_name") for ct in mc1["data"] if ct.get("id") == raw_text2), "Course")
-                    sanitized_course_name = course_name.replace(':', '_').replace('/', '_')
-                    await v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_base, sanitized_course_name, start_time, start, end, pricing, input2, m1, m2)
+                    course_name = meta.get("name", "Course")
+                    sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
+                    await v2_new(
+                        app, message, token, userid, hdr1, app_name, raw_text2, api_base,
+                        sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
+                    )
                 finally:
                     if os.path.exists(filename1):
-                        os.remove(filename1)
+                        try:
+                            os.remove(filename1)
+                        except OSError:
+                            pass
+            try:
+                await m2.delete()
+            except Exception:
+                pass
+
+        try:
+            await m1.delete()
+        except Exception:
+            pass
 
 
 

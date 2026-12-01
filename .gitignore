@@ -4,6 +4,7 @@
 *.session-journal
 youtube_cookies.txt
 local_bot_db.json
+appx_sessions.json
 custom_thumb.jpg
 
 # Python artifacts
