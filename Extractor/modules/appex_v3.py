@@ -178,14 +178,19 @@ async def appex_v3_txt(app, message, api, name):
     app_name = api_base.replace("http://", " ").replace("https://", " ").replace("api.classx.co.in"," ").replace("api.akamai.net.in", " ").replace("apinew.teachx.in", " ").replace("api.cloudflare.net.in", " ").replace("api.appx.co.in", " ").replace("/", " ")
     
     
-    input1 = await app.ask(message.chat.id, (f"SEND MOBILE NUMBER AND PASSWORD IN THIS FORMAT\n\n MOBILE*PASSWORD\n\nᴄᴏᴀᴄʜɪɴɢ ɴᴀᴍᴇ:- {app_name}\n\n OR SEND TOKEN"))
-    
-    raw_text = input1.text.strip()
-    
-    
-    if '*' in raw_text:
-        
-        email, password = raw_text.split("*")
+    input1 = await app.ask(
+        message.chat.id,
+        f"🔐 **Login — {app_name.strip()}**\n\n"
+        "• 📱 **Mobile OTP:** Send 10-digit mobile number (e.g. `9876543210`)\n"
+        "• 🔑 **ID & Password:** Send `MOBILE*PASSWORD`\n"
+        "• 🎫 **Direct Token:** Paste your saved token",
+    )
+
+    raw_text = (input1.text or "").strip()
+    digits_only = raw_text.lstrip("+")
+
+    if "*" in raw_text:
+        email, password = raw_text.split("*", 1)
         raw_url = f"{api_base}/post/userLogin"
         headers = {
             "Auth-Key": "appxapi",
@@ -195,21 +200,20 @@ async def appex_v3_txt(app, message, api, name):
             "Language": "en",
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept-Encoding": "gzip, deflate",
-            "User-Agent": "okhttp/4.9.1"
+            "User-Agent": "okhttp/4.9.1",
         }
-        data = {"email": email, "password": password}
-        
+        data = {"email": email.strip(), "password": password.strip()}
+        userid = ""
+        token = ""
+
         try:
-            response = requests.post(raw_url, data=data, headers=headers).json()
+            response = requests.post(raw_url, data=data, headers=headers, timeout=25).json()
             status = response.get("status")
 
             if status == 200:
-    
-                userid = response["data"]["userid"]
+                userid = str(response["data"]["userid"])
                 token = response["data"]["token"]
-            
             elif status == 203:
-     
                 second_api_url = f"{api_base}/post/userLogin?extra_details=0"
                 second_headers = {
                     "auth-key": "appxapi",
@@ -217,35 +221,89 @@ async def appex_v3_txt(app, message, api, name):
                     "source": "website",
                     "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
                     "accept": "*/*",
-                    "accept-language": "en-GB,en-US;q=0.9,en;q=0.8"
+                    "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
                 }
                 second_data = {
                     "source": "website",
-                    "phone": email,
-                    "email": email,
-                    "password": password,
-                    "extra_details": "1"
+                    "phone": email.strip(),
+                    "email": email.strip(),
+                    "password": password.strip(),
+                    "extra_details": "1",
                 }
-                
-                second_response = requests.post(second_api_url, headers=second_headers, data=second_data).json()
+                second_response = requests.post(second_api_url, headers=second_headers, data=second_data, timeout=25).json()
                 if second_response.get("status") == 200:
-                    userid = second_response["data"]["userid"]
+                    userid = str(second_response["data"]["userid"])
                     token = second_response["data"]["token"]
         except Exception as e:
             print(f"An error occurred: {str(e)}")
-            return await message.reply_text("Please try again later. Maybe Password Wrong")
-                               
+            return await message.reply_text("❌ Login failed. Please check credentials or try Mobile OTP login.")
+
+        if not token:
+            return await message.reply_text("❌ Login failed. Wrong ID/Password — try sending your 10-digit mobile number for OTP login.")
 
         hdr1 = {
             "Client-Service": "Appx",
             "source": "website",
             "Auth-Key": "appxapi",
             "Authorization": token,
-            "User-ID": "1234"
+            "User-ID": userid or "1234",
         }
-        
+
+    elif digits_only.isdigit() and 10 <= len(digits_only) <= 13:
+        mobile = digits_only[-10:]
+        otp_headers = {
+            "Client-Service": "Appx",
+            "Auth-Key": "appxapi",
+            "source": "website",
+            "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+        }
+        try:
+            async with aiohttp.ClientSession() as otp_session:
+                async with otp_session.get(f"{api_base}/get/sendotp?phone={mobile}", headers=otp_headers) as resp:
+                    otp_resp = await resp.json(content_type=None)
+        except Exception as e:
+            return await message.reply_text(f"❌ Failed to send OTP: `{e}`")
+
+        if otp_resp.get("status") != 200:
+            err_msg = otp_resp.get("message") or otp_resp.get("msg") or str(otp_resp)
+            return await message.reply_text(f"❌ OTP send failed: `{err_msg}`")
+
+        otp_msg = await app.ask(
+            message.chat.id,
+            f"✅ **OTP sent to `{mobile}`!**\n\nPlease enter the OTP you received:",
+        )
+        otp_code = (otp_msg.text or "").strip()
+
+        verify_url = (
+            f"{api_base}/get/otpverify?useremail={mobile}&otp={otp_code}"
+            "&device_id=WebBrowser17267591437616qmd1cxx313&mydeviceid=&mydeviceid2="
+        )
+        try:
+            async with aiohttp.ClientSession() as otp_session:
+                async with otp_session.get(verify_url, headers=otp_headers) as vresp:
+                    vjson = await vresp.json(content_type=None)
+        except Exception as e:
+            return await message.reply_text(f"❌ OTP verification error: `{e}`")
+
+        user_block = vjson.get("user") or vjson.get("data") or {}
+        if vjson.get("status") != 200 or not isinstance(user_block, dict) or not user_block.get("token"):
+            err_msg = vjson.get("message") or vjson.get("msg") or "Invalid or expired OTP"
+            return await message.reply_text(f"❌ OTP verification failed: `{err_msg}`")
+
+        token = str(user_block["token"])
+        userid = str(user_block.get("userid") or user_block.get("id") or "1234")
+        await message.reply_text(
+            f"✅ **OTP Login Successful!**\n\n🔑 Saved Token (reusable):\n`{token}`"
+        )
+        hdr1 = {
+            "Client-Service": "Appx",
+            "source": "website",
+            "Auth-Key": "appxapi",
+            "Authorization": token,
+            "User-ID": userid,
+        }
+
     else:
-        
         userid = "extracted_userid_from_token"
         token = raw_text
         hdr1 = {
@@ -253,8 +311,8 @@ async def appex_v3_txt(app, message, api, name):
             "source": "website",
             "Auth-Key": "appxapi",
             "Authorization": token,
-            "User-ID": userid
-            }  
+            "User-ID": userid,
+        }
         
         
         

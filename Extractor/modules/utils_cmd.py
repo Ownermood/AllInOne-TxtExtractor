@@ -58,3 +58,9 @@ async def khan_command(bot: Client, m: Message):
 async def rgvikramjeet_command(bot: Client, m: Message):
     from Extractor.modules.rg_vikramjeet import rgvikram_txt
     await rgvikram_txt(bot, m, "rgvikramjeetapi.classx.co.in", "RG Vikramjeet")
+
+
+@app.on_message(filters.command(["yesofficer"]))
+async def yesofficer_command(bot: Client, m: Message):
+    from Extractor.modules.appex_v3 import appex_v3_txt
+    await appex_v3_txt(bot, m, "yesofficerapi.classx.co.in", "YesOfficer")

@@ -31,24 +31,21 @@ async def send_otp(app, message, api, name):
 
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers) as response:
-            response_text = await response.text()
-            response_json = await response.json()
+            response_json = await response.json(content_type=None)
 
             if response_json.get("status") == 200:
-                await app.send_message(message.chat.id, text = "OTP sent successfully.")
+                await app.send_message(message.chat.id, text="✅ OTP sent successfully.")
                 await verify_otp(app, message, api_base, mobile)
-                
-                print("OTP sent successfully.")
                 return True
             else:
-                print("Failed to send OTP:", response_text)
+                err = response_json.get("message") or response_json.get("msg") or "Failed to send OTP"
+                await app.send_message(message.chat.id, text=f"❌ Failed to send OTP: `{err}`")
                 return False
 
 
 async def verify_otp(app, message, api_base, mobile):
-    
-    input2 = await app.ask(message.chat.id, text="enter your otp.")
-    otp = input2.text.strip()
+    input2 = await app.ask(message.chat.id, text="Enter your OTP:")
+    otp = (input2.text or "").strip()
     url = f"{api_base}/get/otpverify?useremail={mobile}&otp={otp}&device_id=WebBrowser17267591437616qmd1cxx313&mydeviceid=&mydeviceid2="
     headers = {
         "Client-Service": "Appx",
@@ -58,18 +55,21 @@ async def verify_otp(app, message, api_base, mobile):
 
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers) as response:
-            response_text = await response.text()
-            response_json = await response.json()
+            response_json = await response.json(content_type=None)
+            user_block = response_json.get("user") or response_json.get("data") or {}
 
-            if response_json.get("status") == 200:
-                token = response_json['user']['token']
-                dl = (f" Login With {mobile}\n\n Token for {api_base} \n `{token}`")
-                print("Token:", token)
-                await message.reply_text(f" Token for {api_base}\n\n `{token}`")
-                await app.send_message(log_channel, dl)
+            if response_json.get("status") == 200 and isinstance(user_block, dict) and user_block.get("token"):
+                token = user_block["token"]
+                dl = f"Login With {mobile}\n\nToken for {api_base}\n`{token}`"
+                await message.reply_text(f"✅ Token for {api_base}\n\n`{token}`")
+                if log_channel:
+                    try:
+                        await app.send_message(log_channel, dl)
+                    except Exception:
+                        pass
             else:
-                print("Verification failed:", response_json.get('user', 'No user data found'))
-                await app.send_message(message.chat.id, text = "your login failed")
+                err = response_json.get("message") or response_json.get("msg") or "Invalid OTP"
+                await app.send_message(message.chat.id, text=f"❌ Login failed: `{err}`")
 
 
     
