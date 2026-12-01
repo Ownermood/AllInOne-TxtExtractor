@@ -4,7 +4,10 @@ import threading
 import asyncio
 import cloudscraper
 import time
-from pyromod import listen
+try:
+    from pyromod import listen  # noqa: F401
+except Exception:
+    listen = None
 from pyrogram import Client
 from pyrogram import filters
 from pyrogram.types import Message

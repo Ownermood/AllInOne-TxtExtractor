@@ -27,6 +27,25 @@ import config
 
 LOGGER = logging.getLogger("UploaderHub")
 
+# Track chats currently inside an interactive non-DRM command (/t2h, /t2t, /y2t,
+# /ytm, /cookies) or /settings prompt so group=5 auto-uploader never collides.
+_active_interactive_chats: set[int] = set()
+
+
+async def _listen_setting(client: Client, chat_id: int, prompt: Message, timeout: int = 120):
+    """Safely listen for a settings reply with timeout and collision guard."""
+    _active_interactive_chats.add(chat_id)
+    try:
+        return await client.listen(chat_id, timeout=timeout)
+    except Exception:
+        try:
+            await prompt.edit_text("⏱️ **Timed out waiting for input.** Please try again from `/settings`.")
+        except Exception:
+            pass
+        return None
+    finally:
+        _active_interactive_chats.discard(chat_id)
+
 # Lazy/safe imports for uploader engine modules (allows bot to start even if optional media deps are absent)
 try:
     from db import db as uploader_db
@@ -227,7 +246,9 @@ async def caption_style_cb(client: Client, cb: CallbackQuery):
     prompt = await cb.message.reply_text(
         "📝 Send caption style code: `/cc1`, `/cc2`, `/cc3`, `/cc4`, `/cc5`, or `/d` for default."
     )
-    reply: Message = await client.listen(cb.message.chat.id)
+    reply = await _listen_setting(client, cb.message.chat.id, prompt)
+    if reply is None:
+        return
     val = (reply.text or "/cc1").strip()
     if up_globals is not None:
         up_globals.caption = val
@@ -240,7 +261,9 @@ async def filename_suffix_cb(client: Client, cb: CallbackQuery):
     prompt = await cb.message.reply_text(
         "🏷️ Send custom filename suffix text (or send `/d` to reset to default):"
     )
-    reply: Message = await client.listen(cb.message.chat.id)
+    reply = await _listen_setting(client, cb.message.chat.id, prompt)
+    if reply is None:
+        return
     val = (reply.text or "/d").strip()
     if up_globals is not None:
         up_globals.endfilename = val
@@ -253,7 +276,9 @@ async def video_thumb_cb(client: Client, cb: CallbackQuery):
     prompt = await cb.message.reply_text(
         "🖼️ Send a **Thumbnail Image URL**, or upload a photo, or send `/d` for default:"
     )
-    reply: Message = await client.listen(cb.message.chat.id)
+    reply = await _listen_setting(client, cb.message.chat.id, prompt)
+    if reply is None:
+        return
     if reply.photo:
         path = await reply.download(file_name="custom_thumb.jpg")
         val = path
@@ -275,7 +300,9 @@ async def add_credit_cb(client: Client, cb: CallbackQuery):
     prompt = await cb.message.reply_text(
         "✨ Send your **Credit Name** (or `Name | https://t.me/channel` to set both name & link):"
     )
-    reply: Message = await client.listen(cb.message.chat.id)
+    reply = await _listen_setting(client, cb.message.chat.id, prompt)
+    if reply is None:
+        return
     raw = (reply.text or "").strip()
     if up_globals is not None and raw:
         if "|" in raw:
@@ -292,7 +319,9 @@ async def set_platform_token_cb(client: Client, cb: CallbackQuery):
     await _safe_answer(cb)
     platform = cb.data.split("_")[0].upper()
     prompt = await cb.message.reply_text(f"🔑 Send your **{platform} Access Token**:")
-    reply: Message = await client.listen(cb.message.chat.id)
+    reply = await _listen_setting(client, cb.message.chat.id, prompt)
+    if reply is None:
+        return
     token = (reply.text or "").strip()
     if up_globals is not None and token:
         if platform == "CP":
@@ -314,7 +343,9 @@ async def video_watermark_cb(client: Client, cb: CallbackQuery):
     prompt = await cb.message.reply_text(
         "💧 Send your **Video Watermark Text** (or `/d` to disable watermark):"
     )
-    reply: Message = await client.listen(cb.message.chat.id)
+    reply = await _listen_setting(client, cb.message.chat.id, prompt)
+    if reply is None:
+        return
     val = (reply.text or "/d").strip()
     if up_globals is not None:
         up_globals.vidwatermark = val
@@ -367,47 +398,62 @@ async def upload_prompt_cmd(_: Client, m: Message):
 
 @app.on_message(filters.command(["t2h"]))
 async def call_html_handler(bot: Client, message: Message):
+    _active_interactive_chats.add(message.chat.id)
     try:
         from html_handler import html_handler
         await html_handler(bot, message)
     except Exception as exc:
         await message.reply_text(f"❌ **TXT-to-HTML Error:** `{exc}`")
+    finally:
+        _active_interactive_chats.discard(message.chat.id)
 
 
 @app.on_message(filters.command(["t2t"]))
 async def call_text_to_txt(bot: Client, m: Message):
+    _active_interactive_chats.add(m.chat.id)
     try:
         from text_handler import text_to_txt
         await text_to_txt(bot, m)
     except Exception as exc:
         await m.reply_text(f"❌ **Text-to-TXT Error:** `{exc}`")
+    finally:
+        _active_interactive_chats.discard(m.chat.id)
 
 
 @app.on_message(filters.command(["y2t"]))
 async def call_y2t_handler(bot: Client, m: Message):
+    _active_interactive_chats.add(m.chat.id)
     try:
         from youtube_handler import y2t_handler
         await y2t_handler(bot, m)
     except Exception as exc:
         await m.reply_text(f"❌ **YouTube-to-TXT Error:** `{exc}`")
+    finally:
+        _active_interactive_chats.discard(m.chat.id)
 
 
 @app.on_message(filters.command(["ytm"]))
 async def call_ytm_handler(bot: Client, m: Message):
+    _active_interactive_chats.add(m.chat.id)
     try:
         from youtube_handler import ytm_handler
         await ytm_handler(bot, m)
     except Exception as exc:
         await m.reply_text(f"❌ **YouTube MP3 Error:** `{exc}`")
+    finally:
+        _active_interactive_chats.discard(m.chat.id)
 
 
 @app.on_message(filters.command(["cookies"]) & filters.private)
 async def call_cookies_handler(client: Client, m: Message):
+    _active_interactive_chats.add(m.chat.id)
     try:
         from youtube_handler import cookies_handler
         await cookies_handler(client, m)
     except Exception as exc:
         await m.reply_text(f"❌ **Cookies Error:** `{exc}`")
+    finally:
+        _active_interactive_chats.discard(m.chat.id)
 
 
 @app.on_message(filters.command(["getcookies"]) & filters.private)
@@ -567,7 +613,9 @@ async def clean_command(_: Client, m: Message):
     group=5,
 )
 async def call_drm_handler(bot: Client, m: Message):
-    # Avoid intercepting user replies while an upload job is already running
+    # Avoid intercepting user replies while an upload job or interactive command is running
+    if m.chat.id in _active_interactive_chats:
+        return
     if up_globals is not None and up_globals.processing_request:
         return
 

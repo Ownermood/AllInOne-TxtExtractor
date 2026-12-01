@@ -6,7 +6,10 @@ import subprocess
 import asyncio
 import logging
 import yt_dlp
-from pyromod import listen
+try:
+    from pyromod import listen  # noqa: F401
+except Exception:
+    listen = None
 from pyrogram import Client
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait
