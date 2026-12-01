@@ -121,6 +121,16 @@ async def remove_user_cmd(client: Client, message: Message):
     except Exception as e:
         await message.reply_text(f"❌ Error: {str(e)}")
 
+def _parse_expiry(expiry) -> datetime:
+    if isinstance(expiry, datetime):
+        return expiry
+    text = str(expiry or "").strip()
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+
+
 # Command to list all users
 async def list_users_cmd(client: Client, message: Message):
     """List all users of the bot"""
@@ -139,9 +149,7 @@ async def list_users_cmd(client: Client, message: Message):
         # Format user list
         user_list = "**📝 Users List**\n\n"
         for user in users:
-            expiry = user['expiry_date']
-            if isinstance(expiry, str):
-                expiry = datetime.strptime(expiry, "%Y-%m-%d %H:%M:%S")
+            expiry = _parse_expiry(user['expiry_date'])
             days_left = (expiry - datetime.now()).days
             
             user_list += (
@@ -167,9 +175,7 @@ async def my_plan_cmd(client: Client, message: Message):
             await message.reply_text("❌ No active plan.")
             return
 
-        expiry = user['expiry_date']
-        if isinstance(expiry, str):
-            expiry = datetime.strptime(expiry, "%Y-%m-%d %H:%M:%S")
+        expiry = _parse_expiry(user['expiry_date'])
         days_left = (expiry - datetime.now()).days
 
         await message.reply_text(

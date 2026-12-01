@@ -1,3 +1,4 @@
+import html as _html
 import os
 import requests
 import subprocess
@@ -39,14 +40,15 @@ def categorize_urls(urls):
             videos.append((name, new_url))
                     
         elif "youtube.com/embed" in url:
-            yt_id = url.split("/")[-1]
+            yt_id = url.split("/")[-1].split("?")[0]
             new_url = f"https://www.youtube.com/watch?v={yt_id}"
+            videos.append((name, new_url))
 
         elif ".m3u8" in url:
             videos.append((name, url))
         elif ".mp4" in url:
             videos.append((name, url))
-        elif "pdf" in url:
+        elif "pdf" in url.lower():
             pdfs.append((name, url))
         else:
             others.append((name, url))
@@ -57,11 +59,14 @@ def categorize_urls(urls):
 
 # Function to generate HTML file with Video.js player
 def generate_html(file_name, videos, pdfs, others):
-    file_name_without_extension = os.path.splitext(file_name)[0]
+    file_name_without_extension = _html.escape(os.path.splitext(file_name)[0])
 
-    video_links = "".join(f'<a href="#" onclick="playVideo(\'{url}\')">{name}</a>' for name, url in videos)
-    pdf_links = "".join(f'<a href="{url}" target="_blank">{name}</a>' for name, url in pdfs)
-    other_links = "".join(f'<a href="{url}" target="_blank">{name}</a>' for name, url in others)
+    def _js_url(u: str) -> str:
+        return _html.escape(u.replace("\\", "\\\\").replace("'", "\\'"), quote=True)
+
+    video_links = "".join(f'<a href="#" onclick="playVideo(\'{_js_url(url)}\')">{_html.escape(name)}</a>' for name, url in videos)
+    pdf_links = "".join(f'<a href="{_html.escape(url, quote=True)}" target="_blank">{_html.escape(name)}</a>' for name, url in pdfs)
+    other_links = "".join(f'<a href="{_html.escape(url, quote=True)}" target="_blank">{_html.escape(name)}</a>' for name, url in others)
 
     html_template = f"""
 <!DOCTYPE html>
@@ -435,28 +440,45 @@ def download_video(url, output_path):
 
 async def html_handler(bot: Client, message: Message):
     editable = await message.reply_text("𝐖𝐞𝐥𝐜𝐨𝐦𝐞! 𝐏𝐥𝐞𝐚𝐬𝐞 𝐮𝐩𝐥𝐨𝐚𝐝 𝐚 .𝐭𝐱𝐭 𝐟𝐢𝐥𝐞 𝐜𝐨𝐧𝐭𝐚𝐢𝐧𝐢𝐧𝐠 𝐔𝐑𝐋𝐬.✓")
-    input: Message = await bot.listen(editable.chat.id)
-    if input.document and input.document.file_name.endswith('.txt'):
-        file_path = await input.download()
-        file_name, ext = os.path.splitext(os.path.basename(file_path))
-        b_name = file_name.replace('_', ' ')
-    else:
-        await message.reply_text("**• Invalid file input.**")
+    try:
+        input_msg: Message = await bot.listen(editable.chat.id, timeout=120)
+    except Exception:
+        await editable.edit("⏱️ Timeout! Please run `/t2h` again.")
         return
-           
-    with open(file_path, "r") as f:
-        file_content = f.read()
 
-    urls = extract_names_and_urls(file_content)
+    if not input_msg.document or not (input_msg.document.file_name or "").lower().endswith(".txt"):
+        await message.reply_text("**• Invalid file input. Please send a `.txt` file.**")
+        return
 
-    videos, pdfs, others = categorize_urls(urls)
+    file_path = await input_msg.download()
+    file_name, _ext = os.path.splitext(os.path.basename(file_path))
+    b_name = file_name.replace("_", " ")
+    html_file_path = os.path.splitext(file_path)[0] + ".html"
 
-    html_content = generate_html(file_name, videos, pdfs, others)
-    html_file_path = file_path.replace(".txt", ".html")
-    with open(html_file_path, "w") as f:
-        f.write(html_content)
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            file_content = f.read()
 
-    await message.reply_document(document=html_file_path, caption=f"✅𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞!\n<blockquote><b>`{b_name}`</b></blockquote>\n❖**Open in Chrome.**\n\n🌟**Extracted By : {CREDIT}**")
-    os.remove(file_path)
-    os.remove(html_file_path)
+        urls = extract_names_and_urls(file_content)
+        videos, pdfs, others = categorize_urls(urls)
+        html_content = generate_html(file_name, videos, pdfs, others)
+
+        with open(html_file_path, "w", encoding="utf-8") as f:
+            f.write(html_content)
+
+        try:
+            await editable.delete()
+        except Exception:
+            pass
+        await message.reply_document(
+            document=html_file_path,
+            caption=f"✅𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞!\n<blockquote><b>`{b_name}`</b></blockquote>\n❖**Open in Chrome.**\n\n🌟**Extracted By : {CREDIT}**",
+        )
+    finally:
+        for p in (file_path, html_file_path):
+            if p and os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
     

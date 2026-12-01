@@ -524,6 +524,55 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertIn('if globals.CR_LINK else f"<b>{CR}</b>"', drm_src)
         self.assertIn("pin_topic_mode = False", drm_src)
 
+    def test_non_drm_converters_and_utilities(self):
+        stubs = {}
+        for mod_name in ("requests", "yt_dlp"):
+            if mod_name not in sys.modules:
+                try:
+                    importlib.import_module(mod_name)
+                except ImportError:
+                    sys.modules[mod_name] = types.ModuleType(mod_name)
+                    stubs[mod_name] = sys.modules[mod_name]
+        try:
+            import html_handler as hh
+            import text_handler as th
+            import youtube_handler as yh
+            import auth as auth_mod
+
+            # html_handler: YouTube embed must be appended and HTML-escaped
+            vids, pdfs, others = hh.categorize_urls([
+                ("Intro <1>", "https://www.youtube.com/embed/dQw4w9WgXcQ?si=1"),
+                ("Notes", "https://cdn.example.com/file.PDF"),
+            ])
+            self.assertEqual(len(vids), 1)
+            self.assertEqual(vids[0][1], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual(len(pdfs), 1)
+            rendered = hh.generate_html("Test<Batch>.txt", vids, pdfs, others)
+            self.assertIn("Intro &lt;1&gt;", rendered)
+
+            # text_handler: sanitize path traversal / bad filename chars
+            self.assertEqual(th._sanitize_txt_name("../../evil:name?.txt"), "evil_name_.txt")
+
+            # youtube_handler: normalize bare video ID & no force_generic_extractor
+            self.assertEqual(yh._normalize_yt_entry_url("dQw4w9WgXcQ"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual(yh._safe_filename("Class 1/2: Intro?"), "Class 1_2_ Intro")
+
+            # auth: ISO timestamp parsing (LocalFallbackDatabase compatibility)
+            dt = auth_mod._parse_expiry("2026-12-31T16:45:12.123456")
+            self.assertEqual(dt.year, 2026)
+            self.assertEqual(dt.month, 12)
+        finally:
+            for mod_name in stubs:
+                sys.modules.pop(mod_name, None)
+
+        with open(os.path.join(ROOT_DIR, "uploader", "youtube_handler.py"), encoding="utf-8") as yf:
+            yt_src = yf.read()
+        self.assertNotIn("force_generic_extractor", yt_src)
+
+        with open(os.path.join(ROOT_DIR, "uploader", "broadcast.py"), encoding="utf-8") as bf:
+            bc_src = bf.read()
+        self.assertNotIn(".message_id", bc_src)
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):

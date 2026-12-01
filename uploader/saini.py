@@ -578,9 +578,9 @@ async def download_video(url, cmd, name, check_duration=True):
     is_hls = any(ext in url.lower() for ext in [".m3u8", "master.m3u8", "playlist.m3u8"])
     use_aria = (not is_hls) and bool(shutil.which("aria2c"))
     if use_aria:
-        download_cmd = f'{cmd} -R 10 --fragment-retries 15 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 16 -k 1M -s 16" --no-check-certificates'
+        download_cmd = f'{cmd} --merge-output-format mp4 -R 10 --fragment-retries 15 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 16 -k 1M -s 16" --no-check-certificates'
     else:
-        download_cmd = f'{cmd} -R 10 --fragment-retries 15 --concurrent-fragments 16 --no-check-certificates'
+        download_cmd = f'{cmd} --merge-output-format mp4 -R 10 --fragment-retries 15 --concurrent-fragments 16 --no-check-certificates'
     print(download_cmd)
     logging.info(download_cmd)
 
@@ -609,7 +609,7 @@ async def download_video(url, cmd, name, check_duration=True):
 
     # If aria2c failed (403/416/range-not-supported), retry with native yt-dlp
     if not final_file and use_aria:
-        fallback_cmd = f'{cmd} -R 10 --fragment-retries 15 --concurrent-fragments 16 --no-check-certificates'
+        fallback_cmd = f'{cmd} --merge-output-format mp4 -R 10 --fragment-retries 15 --concurrent-fragments 16 --no-check-certificates'
         logging.info(f"aria2c failed (rc={rc}), retrying native yt-dlp: {fallback_cmd}")
         rc, _, err = await _run_shell_capture(fallback_cmd)
         final_file = _find_downloaded()
@@ -635,6 +635,9 @@ async def direct_download_file(url: str, dest_path: str, headers: dict = None) -
     Fast, non-blocking direct file downloader for PDFs, images, audio, and docs.
     Tries aiohttp streaming -> cloudscraper -> async yt-dlp fallback.
     """
+    dest_dir = os.path.dirname(dest_path)
+    if dest_dir:
+        os.makedirs(dest_dir, exist_ok=True)
     clean_url = url.replace(" ", "%20").strip()
     req_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
