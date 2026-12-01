@@ -579,6 +579,14 @@ async def cb_without_login(client: Client, query: CallbackQuery):
     else:
         await _safe_answer(query, "Launching Without-Login extractor...")
 
+    chat_id = query.message.chat.id
+    _interactive_set = None
+    try:
+        from Extractor.modules.uploader_hub import _active_interactive_chats as _interactive_set
+        _interactive_set.add(chat_id)
+    except Exception:
+        _interactive_set = None
+
     try:
         if query.data == "pwwp":
             from Extractor.modules.freepw import process_pwwp
@@ -592,6 +600,9 @@ async def cb_without_login(client: Client, query: CallbackQuery):
     except Exception as exc:
         LOGGER.exception("Error in cb_without_login (%s): %s", query.data, exc)
         await query.message.reply_text(f"❌ **Error in `{query.data}`:** `{exc}`")
+    finally:
+        if _interactive_set is not None:
+            _interactive_set.discard(chat_id)
 
 
 @app.on_callback_query(filters.regex(r"^cpage_\d+$"))

@@ -29,7 +29,7 @@ LOGGER = logging.getLogger("UploaderHub")
 
 # Track chats currently inside an interactive non-DRM command (/t2h, /t2t, /y2t,
 # /ytm, /cookies) or /settings prompt so group=5 auto-uploader never collides.
-_active_interactive_chats: set[int] = set()
+_active_interactive_chats = set()
 
 
 async def _listen_setting(client: Client, chat_id: int, prompt: Message, timeout: int = 120):

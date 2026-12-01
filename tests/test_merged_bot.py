@@ -573,6 +573,132 @@ class TestStaticIntegrity(unittest.TestCase):
             bc_src = bf.read()
         self.assertNotIn(".message_id", bc_src)
 
+    def test_freecp_and_freeappx_without_login_fixes(self):
+        stubs = {}
+        if "aiohttp" not in sys.modules:
+            try:
+                importlib.import_module("aiohttp")
+            except ImportError:
+                aio_mod = types.ModuleType("aiohttp")
+                aio_mod.ClientSession = object
+                aio_mod.TCPConnector = MagicMock()
+                aio_mod.ClientTimeout = lambda total=30: total
+                aio_mod.ClientError = Exception
+                sys.modules["aiohttp"] = aio_mod
+                stubs["aiohttp"] = aio_mod
+        if "Extractor" not in sys.modules:
+            ext_mod = types.ModuleType("Extractor")
+            class _DummyApp:
+                def on_message(self, *a, **k):
+                    return lambda fn: fn
+                def on_callback_query(self, *a, **k):
+                    return lambda fn: fn
+            ext_mod.app = _DummyApp()
+            ext_mod.__path__ = [os.path.join(ROOT_DIR, "Extractor")]
+            sys.modules["Extractor"] = ext_mod
+            stubs["Extractor"] = ext_mod
+
+        try:
+            sys.modules.pop("Extractor.modules.freecp", None)
+            sys.modules.pop("Extractor.modules.freeappx", None)
+            freecp = importlib.import_module("Extractor.modules.freecp")
+            freeappx = importlib.import_module("Extractor.modules.freeappx")
+
+            # freecp helpers
+            self.assertEqual(freecp._normalize_org_code("  QSVFN "), "qsvfn")
+            self.assertEqual(freecp._normalize_org_code("https://MyOrg.courses.store/?x=1"), "myorg")
+            self.assertEqual(freecp._normalize_org_code("abc123.courses.store/courses"), "abc123")
+            self.assertEqual(freecp._extract_hash_from_html('{"hash":"tok123"}'), "tok123")
+            self.assertEqual(freecp._extract_hash_from_html(r'{\"hash\":\"tok456\"}'), "tok456")
+
+            sample_courses = [
+                {"id": 10, "name": "CLAT Crash 2027", "finalPrice": 999},
+                {"id": 20, "name": "AILET Mock Series", "finalPrice": 499},
+            ]
+            self.assertEqual(freecp._select_courses(sample_courses, "0"), [])
+            self.assertEqual([c["id"] for _, c in freecp._select_courses(sample_courses, "1&2")], [10, 20])
+            self.assertEqual([c["id"] for _, c in freecp._select_courses(sample_courses, "ailet")], [20])
+            self.assertEqual([c["id"] for _, c in freecp._select_courses(sample_courses, "all")], [10, 20])
+
+            # freecp recursive preview extraction + locked counting
+            class _FakeResp:
+                def __init__(self, payload, status=200):
+                    self.status = status
+                    self._payload = payload
+                async def json(self, content_type=None):
+                    return self._payload
+                async def text(self, errors="replace"):
+                    return json.dumps(self._payload)
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return False
+
+            class _FakeSession:
+                def get(self, url, params=None, headers=None, timeout=None):
+                    fid = (params or {}).get("folderId", 0)
+                    if fid == 0:
+                        return _FakeResp({"data": [
+                            {"id": 1, "contentType": 1, "name": "Folder A"},
+                            {"id": 2, "contentType": 2, "name": "Demo Video", "url": "https://cdn.example.com/demo.m3u8"},
+                            {"id": 3, "contentType": 2, "name": "Paid Locked Video", "thumbnailUrl": "https://cdn.example.com/t.jpg"},
+                        ]})
+                    return _FakeResp({"data": [
+                        {"id": 4, "contentType": 3, "name": "Free Notes", "url": "https://cdn.example.com/notes.pdf"},
+                    ]})
+
+            res, v_cnt, p_cnt, i_cnt, l_cnt = asyncio.run(
+                freecp.get_cpwp_course_content(_FakeSession(), {}, "batch_tok")
+            )
+            self.assertEqual((v_cnt, p_cnt, i_cnt, l_cnt), (1, 1, 0, 1))
+            self.assertEqual(len(res), 2)
+
+            # freeappx helpers
+            self.assertEqual(
+                freeappx._normalize_appx_api_input("minutes12toclatapi.classx.co.in/"),
+                "https://minutes12toclatapi.classx.co.in",
+            )
+            self.assertEqual(
+                freeappx._normalize_appx_api_input("http://demoapi.classx.co.in/"),
+                "https://demoapi.classx.co.in",
+            )
+            self.assertIsNone(freeappx._normalize_appx_api_input("utkarsh classes"))
+            self.assertEqual(
+                freeappx._safe_appx_decrypt("https://cdn.example.com/plain.pdf"),
+                "https://cdn.example.com/plain.pdf",
+            )
+            self.assertEqual(freeappx._safe_appx_decrypt("not-valid-base64!!!"), "")
+            deduped = freeappx._dedupe_courses([
+                [{"id": "1", "course_name": "A"}, {"id": "2", "course_name": "B"}],
+                [{"id": "2", "course_name": "B"}, {"id": "3", "course_name": "C"}],
+            ])
+            self.assertEqual([c["id"] for c in deduped], ["1", "2", "3"])
+            entries = freeappx._extract_appx_video_entries({
+                "Title": "Intro: Lec 1",
+                "download_link": "https://cdn.example.com/lec1.mp4",
+                "pdf_link": "https://cdn.example.com/lec1.pdf",
+            })
+            self.assertEqual(len(entries), 2)
+            self.assertTrue(len(freeappx.find_appx_matching_apis(["classx"])) > 0)
+        finally:
+            sys.modules.pop("Extractor.modules.freecp", None)
+            sys.modules.pop("Extractor.modules.freeappx", None)
+            for mod_name in stubs:
+                sys.modules.pop(mod_name, None)
+
+        # Static regressions checks on freecp & freeappx
+        with open(os.path.join(ROOT_DIR, "Extractor", "modules", "freecp.py"), encoding="utf-8") as cf:
+            cp_src = cf.read()
+        self.assertNotIn("br, zstd", cp_src)
+        self.assertNotIn("{response.text}", cp_src)
+        self.assertNotIn("eyJjb3Vyc2VJZCI6IjQ1NjY4Ny", cp_src)
+
+        with open(os.path.join(ROOT_DIR, "Extractor", "modules", "freeappx.py"), encoding="utf-8") as af:
+            ap_src = af.read()
+        self.assertNotIn("10155562", ap_src)
+        self.assertNotIn("eyJ0eXAiOiJKV1Qi", ap_src)
+        self.assertNotIn("folder_wise_course == 0", ap_src)
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):

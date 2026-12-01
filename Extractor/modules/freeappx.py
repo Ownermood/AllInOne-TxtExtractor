@@ -1,100 +1,114 @@
-import requests, os, sys, re
-import json, asyncio
-import subprocess
-import datetime
-import time
+import asyncio
+import html
+import json
 import logging
-from typing import List, Dict, Tuple, Any
-import aiohttp
-from concurrent.futures import ThreadPoolExecutor
-from Extractor import app
-from config import  PREMIUM_LOGS,BOT_TEXT
-from pyrogram import Client, filters, idle
-from pyrogram.types import Message
-#from pyrogram.errors import ListenerTimeout
-from subprocess import getstatusoutput
+import os
+import re
+import time
 from base64 import b64decode
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad, unpad
-import config
 from datetime import datetime
-import pytz
+from typing import Any, Dict, List, Optional
 
+import aiohttp
+from pyrogram import Client, filters
+from pyrogram.types import Message
 
-join = config.join
-india_timezone = pytz.timezone('Asia/Kolkata')
-current_time = datetime.now(india_timezone)
-time_new = current_time.strftime("%d-%m-%Y %I:%M %p")
-THREADPOOL = ThreadPoolExecutor(max_workers=5000)
+from Extractor import app
+from config import BOT_TEXT, PREMIUM_LOGS
+import config
 
+try:
+    from pyrogram.errors import ListenerTimeout
+except ImportError:
+    from asyncio import TimeoutError as ListenerTimeout
 
-def appx_decrypt(enc):
-    enc = b64decode(enc.split(':')[0])
-    key = '638udh3829162018'.encode('utf-8')
-    iv = 'fedcba9876543210'.encode('utf-8')
-
-    if len(enc) == 0:
-        return ""
-
-    cipher = AES.new(key, AES.MODE_CBC, iv)
-    plaintext = unpad(cipher.decrypt(enc), AES.block_size)
-    b = plaintext.decode('utf-8')
-    url = b
-    return url
-
-
-async def fetch_appx_html_to_json(session, url, headers=None, data=None):
+try:
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import unpad
+except ImportError:
     try:
-        if data:
-            async with session.post(url, headers=headers, data=data) as response:
-                text = await response.text()
-        else:
-            async with session.get(url, headers=headers) as response:
-                text = await response.text()
+        from Cryptodome.Cipher import AES
+        from Cryptodome.Util.Padding import unpad
+    except ImportError:
+        AES = None
+        unpad = None
 
-        try:
-            return json.loads(text)
+try:
+    import pytz
+except ImportError:
+    pytz = None
 
-        except json.JSONDecodeError:
-            match = re.search(r'\{"status":', text, re.DOTALL)
-            if match:
-                json_str = text[match.start():]
-                try:
-                    open_brace_count = 0
-                    close_brace_count = 0
-                    json_end = -1
+LOGGER = logging.getLogger("Extractor.freeappx")
+join = config.join
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
-                    for i, char in enumerate(json_str):
-                        if char == '{':
-                            open_brace_count += 1
-                        elif char == '}':
-                            close_brace_count += 1
 
-                        if open_brace_count > 0 and open_brace_count == close_brace_count:
-                            json_end = i + 1
-                            break
+def _now_ist_str() -> str:
+    if pytz is not None:
+        now = datetime.now(pytz.timezone("Asia/Kolkata"))
+    else:
+        now = datetime.now()
+    return now.strftime("%d-%m-%Y %I:%M %p")
 
-                    if json_end != -1:
-                        return json.loads(json_str[:json_end])
-                    else:
-                        logging.error("Could not find matching closing brace }. json string: %s", json_str[:200])
-                        return None
-                except json.JSONDecodeError:
-                    logging.error("Could not parse JSON from the end: %s", json_str[:200])
-                    return None
-            else:
-                logging.error("Could not find JSON at the end. Response content: %s", text[:200])
-                return None
-    except Exception as e:
-        logging.exception("An error occurred during the request: %s", e)
+
+def _safe_filename(name: str, fallback: str = "course") -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(name or "")).strip(" ._")
+    return cleaned[:80] or fallback
+
+
+async def _safe_delete(msg: Optional[Message]) -> None:
+    if msg is None:
+        return
+    try:
+        await msg.delete()
+    except Exception:
+        pass
+
+
+def _is_status_ok(res: Any) -> bool:
+    if not isinstance(res, dict):
+        return False
+    status = res.get("status")
+    return status == 200 or str(status) == "200"
+
+
+def _normalize_appx_api_input(raw: str) -> Optional[str]:
+    """Return normalized https://<host> URL if input is a URL or bare domain, else None (keyword search)."""
+    text = (raw or "").strip()
+    if not text:
         return None
+    if text.startswith(("http://", "https://")):
+        return "https://" + text.replace("https://", "").replace("http://", "").rstrip("/")
+    if " " not in text and "." in text and not text.startswith("."):
+        return "https://" + text.rstrip("/")
+    return None
 
 
-def _safe_appx_decrypt(enc: str) -> str:
+def appx_decrypt(enc: str) -> str:
     if not enc:
         return ""
+    if str(enc).startswith(("http://", "https://")):
+        return str(enc).strip()
+    if AES is None or unpad is None:
+        return ""
+    raw = b64decode(str(enc).split(":")[0])
+    if len(raw) == 0:
+        return ""
+    key = b"638udh3829162018"
+    iv = b"fedcba9876543210"
+    cipher = AES.new(key, AES.MODE_CBC, iv)
+    plaintext = unpad(cipher.decrypt(raw), AES.block_size)
+    return plaintext.decode("utf-8")
+
+
+def _safe_appx_decrypt(enc: Any) -> str:
+    if not enc:
+        return ""
+    text = str(enc).strip()
+    if text.startswith(("http://", "https://")):
+        return text
     try:
-        return appx_decrypt(enc)
+        return appx_decrypt(text)
     except Exception:
         return ""
 
@@ -108,22 +122,89 @@ def _decode_b64_key(raw: str) -> str:
         return raw
 
 
-def _extract_appx_video_entries(data: dict, drm_data: list | None = None) -> list[str]:
+async def fetch_appx_html_to_json(
+    session: aiohttp.ClientSession,
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    data: Any = None,
+):
+    timeout = aiohttp.ClientTimeout(total=30)
+    try:
+        if data:
+            async with session.post(url, headers=headers, data=data, timeout=timeout) as response:
+                text = await response.text(errors="replace")
+        else:
+            async with session.get(url, headers=headers, timeout=timeout) as response:
+                text = await response.text(errors="replace")
+
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            match = re.search(r'\{"status":', text, re.DOTALL)
+            if not match:
+                LOGGER.warning("freeappx non-JSON response from %s: %s", url, text[:180])
+                return None
+            json_str = text[match.start():]
+            open_brace_count = 0
+            close_brace_count = 0
+            json_end = -1
+            for i, char in enumerate(json_str):
+                if char == "{":
+                    open_brace_count += 1
+                elif char == "}":
+                    close_brace_count += 1
+                if open_brace_count > 0 and open_brace_count == close_brace_count:
+                    json_end = i + 1
+                    break
+            if json_end != -1:
+                try:
+                    return json.loads(json_str[:json_end])
+                except json.JSONDecodeError:
+                    LOGGER.warning("freeappx malformed trailing JSON from %s", url)
+                    return None
+            return None
+    except Exception as e:
+        LOGGER.warning("freeappx request error (%s): %s", url, e)
+        return None
+
+
+def _extract_item_pdfs(item: Dict[str, Any], title: str) -> List[str]:
+    """Safely extract plain or encrypted pdf_link & pdf_link2 from an AppX item."""
+    out: List[str] = []
+    for link_field, enc_flag_field, key_field, label in (
+        ("pdf_link", "is_pdf_encrypted", "pdf_encryption_key", "PDF"),
+        ("pdf_link2", "is_pdf2_encrypted", "pdf2_encryption_key", "PDF2"),
+    ):
+        raw_pdf = item.get(link_field) or ""
+        pdf_url = _safe_appx_decrypt(raw_pdf)
+        if pdf_url and pdf_url.startswith(("http://", "https://")) and ".pdf" in pdf_url.lower():
+            is_enc = str(item.get(enc_flag_field, 0)) == "1"
+            key = _safe_appx_decrypt(item.get(key_field) or "") if is_enc else ""
+            if key:
+                out.append(f"{title} {label}:{pdf_url}*{key}\n")
+            else:
+                out.append(f"{title} {label}:{pdf_url}\n")
+    return out
+
+
+def _extract_appx_video_entries(data: dict, drm_data: Optional[list] = None) -> List[str]:
     """Extract real video/PDF entries from AppX fetchVideoDetailsById response data."""
     if not isinstance(data, dict) or not data:
         return []
 
-    output: list[str] = []
+    output: List[str] = []
     title = str(data.get("Title") or data.get("title") or "Untitled").replace(":", " ").replace("\n", " ").strip()
     video_added = False
 
-    # 1. Direct download_link (standard AppX video URL)
-    dl = data.get("download_link") or ""
-    if dl:
-        dvl = _safe_appx_decrypt(dl)
-        if dvl.startswith(("http://", "https://")):
-            output.append(f"{title}:{dvl}\n")
-            video_added = True
+    # 1. Direct download_link or file_link (standard AppX video URL)
+    for field in ("download_link", "file_link", "video_link", "embed_url"):
+        dl = data.get(field) or ""
+        if dl:
+            dvl = _safe_appx_decrypt(dl)
+            if dvl.startswith(("http://", "https://")):
+                output.append(f"{title}:{dvl}\n")
+                video_added = True
+                break
 
     # 2. Encrypted links array (path + optional key)
     if not video_added:
@@ -150,25 +231,14 @@ def _extract_appx_video_entries(data: dict, drm_data: list | None = None) -> lis
             output.append(f"{title}:{path}\n")
 
     # 4. Attached PDFs (pdf_link & pdf_link2)
-    for link_field, enc_flag_field, key_field, label in (
-        ("pdf_link", "is_pdf_encrypted", "pdf_encryption_key", "PDF"),
-        ("pdf_link2", "is_pdf2_encrypted", "pdf2_encryption_key", "PDF2"),
-    ):
-        raw_pdf = data.get(link_field) or ""
-        pdf_url = _safe_appx_decrypt(raw_pdf)
-        if pdf_url and pdf_url.startswith(("http://", "https://")) and ".pdf" in pdf_url.lower():
-            is_enc = str(data.get(enc_flag_field, 0)) == "1"
-            key = _safe_appx_decrypt(data.get(key_field) or "") if is_enc else ""
-            if key:
-                output.append(f"{title} {label}:{pdf_url}*{key}\n")
-            else:
-                output.append(f"{title} {label}:{pdf_url}\n")
-
+    output.extend(_extract_item_pdfs(data, title))
     return output
 
 
-async def fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_id, ytFlag, headers, folder_wise_course, user_id):
-    logging.info("User ID: %s - Fetching video details for video ID: %s", user_id, video_id)
+async def fetch_appx_video_id_details_v2(
+    session, api, selected_batch_id, video_id, ytFlag, headers, folder_wise_course, user_id, fallback_item=None
+):
+    LOGGER.info("User ID: %s - Fetching video details for video ID: %s", user_id, video_id)
     try:
         res = await fetch_appx_html_to_json(
             session,
@@ -188,9 +258,14 @@ async def fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_
             if entries:
                 return entries
 
+        if isinstance(fallback_item, dict):
+            fallback_entries = _extract_appx_video_entries(fallback_item)
+            if fallback_entries:
+                return fallback_entries
+
         status = res.get("status") if isinstance(res, dict) else "no-response"
         msg = (res.get("message") or res.get("msg") or "") if isinstance(res, dict) else ""
-        logging.warning(
+        LOGGER.warning(
             "freeappx locked/empty video details (course=%s, video=%s, status=%s, msg=%s)",
             selected_batch_id,
             video_id,
@@ -200,81 +275,75 @@ async def fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_
         return ["__LOCKED__\n"]
 
     except Exception as e:
-        logging.error("freeappx error fetching video details (course=%s, video=%s): %s", selected_batch_id, video_id, e)
+        LOGGER.error("freeappx error fetching video details (course=%s, video=%s): %s", selected_batch_id, video_id, e)
         return ["__LOCKED__\n"]
 
 
 async def fetch_appx_folder_contents_v2(session, api, selected_batch_id, folder_id, headers, folder_wise_course, user_id):
-    logging.info(f"User ID: {user_id} - Fetching folder contents for folder ID: {folder_id}")
+    LOGGER.info("User ID: %s - Fetching folder contents for folder ID: %s", user_id, folder_id)
     try:
-        res = await fetch_appx_html_to_json(session, f"{api}/get/folder_contentsv2?course_id={selected_batch_id}&parent_id={folder_id}", headers)
+        res = await fetch_appx_html_to_json(
+            session,
+            f"{api}/get/folder_contentsv2?course_id={selected_batch_id}&parent_id={folder_id}",
+            headers,
+        )
         tasks = []
         output = []
-        
-        if res and "data" in res:
-            data = res["data"]
+
+        data = res.get("data") if isinstance(res, dict) else None
+        if isinstance(data, list):
             for item in data:
-                Title = item.get("Title", "")
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("Title") or item.get("title") or "Untitled").replace(":", " ").replace("\n", " ").strip()
                 video_id = item.get("id")
                 ytFlag = item.get("ytFlag", 0)
-                material_type = item.get("material_type", "")
+                material_type = str(item.get("material_type") or "").upper()
 
                 if material_type == "VIDEO":
-                    if video_id:
+                    if video_id is not None:
                         tasks.append(
-                            fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_id, ytFlag, headers, folder_wise_course, user_id))
-                
-                elif material_type == "PDF" or material_type == "TEST":
-                    pdf_link = appx_decrypt(item.get("pdf_link", "")) if item.get("pdf_link", "") and appx_decrypt(item.get("pdf_link", "")).endswith(".pdf") else None
-                        
-                    is_pdf_encrypted = item.get("is_pdf_encrypted", 0)
-                    if pdf_link:
-                        if is_pdf_encrypted == 1 or is_pdf_encrypted == "1":
-                            key = appx_decrypt(item.get("pdf_encryption_key", "")) if item.get("pdf_encryption_key") else None
-                            if key:
-                                output.append(f"{Title} PDF:{pdf_link}*{key}\n")
-                            else:
-                                output.append(f"{Title} PDF:{pdf_link}\n")
-                        else:
-                            output.append(f"{Title} PDF:{pdf_link}\n")
-                            
-                    pdf_link2 = appx_decrypt(item.get("pdf_link2", "")) if item.get("pdf_link2", "") and appx_decrypt(item.get("pdf_link2", "")).endswith(".pdf") else None
-                        
-                    is_pdf2_encrypted = item.get("is_pdf2_encrypted", 0)
-                    if pdf_link2:
-                        if is_pdf2_encrypted == 1 or is_pdf2_encrypted == "1":
-                            key = appx_decrypt(item.get("pdf2_encryption_key", "")) if item.get("pdf2_encryption_key") else None
-                            if key:
-                                output.append(f"{Title} PDF2:{pdf_link2}*{key}\n")
-                            else:
-                                output.append(f"{Title} PDF2:{pdf_link2}\n")
-                        else:
-                            output.append(f"{Title} PDF2:{pdf_link2}\n")
-
+                            fetch_appx_video_id_details_v2(
+                                session, api, selected_batch_id, video_id, ytFlag, headers, folder_wise_course, user_id, fallback_item=item
+                            )
+                        )
+                elif material_type in ("PDF", "TEST", "NOTES"):
+                    output.extend(_extract_item_pdfs(item, title))
                 elif material_type == "IMAGE":
-                    thumbnail = item.get("thumbnail")
-                    if thumbnail:
-                        output.append(f"{Title} IMAGE:{thumbnail}\n")
-                   
+                    thumbnail = item.get("thumbnail") or item.get("file_link")
+                    if thumbnail and str(thumbnail).startswith(("http://", "https://")):
+                        output.append(f"{title} IMAGE:{thumbnail}\n")
                 elif material_type == "FOLDER":
-                    folder_results = await fetch_appx_folder_contents_v2(session, api, selected_batch_id, item.get("id"), headers, folder_wise_course, user_id)
-                    if folder_results:
-                        output.extend(folder_results)
+                    sub_id = item.get("id")
+                    if sub_id is not None:
+                        folder_results = await fetch_appx_folder_contents_v2(
+                            session, api, selected_batch_id, sub_id, headers, folder_wise_course, user_id
+                        )
+                        if folder_results:
+                            output.extend(folder_results)
 
         if tasks:
-            results = await asyncio.gather(*tasks)
-            for res in results:
-                if res:
-                    output.extend(res)
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for r in results:
+                if isinstance(r, list):
+                    output.extend(r)
 
         return output
     except Exception as e:
-        logging.error(f"User ID: {user_id} - Error fetching folder contents for Course_id: {selected_batch_id}, Folder_id: {folder_id}. Error: {e}")
+        LOGGER.error(
+            "User ID: %s - Error fetching folder contents for Course_id: %s, Folder_id: %s. Error: %s",
+            user_id,
+            selected_batch_id,
+            folder_id,
+            e,
+        )
         return []
 
 
-async def fetch_appx_video_id_details_v3(session, api, selected_batch_id, video_id, ytFlag, headers, user_id):
-    logging.info("User ID: %s - Fetching video details V3 for video ID: %s", user_id, video_id)
+async def fetch_appx_video_id_details_v3(
+    session, api, selected_batch_id, video_id, ytFlag, headers, user_id, fallback_item=None
+):
+    LOGGER.info("User ID: %s - Fetching video details V3 for video ID: %s", user_id, video_id)
     try:
         res = await fetch_appx_html_to_json(
             session,
@@ -294,9 +363,14 @@ async def fetch_appx_video_id_details_v3(session, api, selected_batch_id, video_
             if entries:
                 return entries
 
+        if isinstance(fallback_item, dict):
+            fallback_entries = _extract_appx_video_entries(fallback_item)
+            if fallback_entries:
+                return fallback_entries
+
         status = res.get("status") if isinstance(res, dict) else "no-response"
         msg = (res.get("message") or res.get("msg") or "") if isinstance(res, dict) else ""
-        logging.warning(
+        LOGGER.warning(
             "freeappx V3 locked/empty video details (course=%s, video=%s, status=%s, msg=%s)",
             selected_batch_id,
             video_id,
@@ -306,472 +380,533 @@ async def fetch_appx_video_id_details_v3(session, api, selected_batch_id, video_
         return ["__LOCKED__\n"]
 
     except Exception as e:
-        logging.error("freeappx V3 error fetching video details (course=%s, video=%s): %s", selected_batch_id, video_id, e)
+        LOGGER.error("freeappx V3 error fetching video details (course=%s, video=%s): %s", selected_batch_id, video_id, e)
         return ["__LOCKED__\n"]
 
 
-def find_appx_matching_apis(search_api, appxapis_file="appxapis.json"):
-    matched_apis = []
+def find_appx_matching_apis(search_api: List[str], appxapis_file: str = "appxapis.json") -> List[Dict[str, Any]]:
+    matched_apis: List[Dict[str, Any]] = []
+    candidate_path = appxapis_file
+    if not os.path.exists(candidate_path):
+        repo_path = os.path.join(_REPO_ROOT, os.path.basename(appxapis_file))
+        if os.path.exists(repo_path):
+            candidate_path = repo_path
 
     try:
-        with open(appxapis_file, 'r') as f:
+        with open(candidate_path, "r", encoding="utf-8") as f:
             api_data = json.load(f)
     except FileNotFoundError:
-        logging.error(f"Error: Could not find the file: {appxapis_file}")
+        LOGGER.error("Could not find AppX API registry: %s", candidate_path)
         return matched_apis
     except json.JSONDecodeError:
-        logging.error(f"Error: Invalid JSON format in the file: {appxapis_file}")
+        LOGGER.error("Invalid JSON format in AppX API registry: %s", candidate_path)
         return matched_apis
 
+    terms = [t.strip().lower() for t in (search_api or []) if t and t.strip()]
+    if not terms:
+        return matched_apis
+
+    # Prefer items matching ALL terms first; fall back to ANY term
+    exact_matches = []
+    partial_matches = []
     for item in api_data:
-        for term in search_api:
-            term = term.strip().lower()
-            if term in item["name"].lower() or term in item["api"].lower():
-                matched_apis.append(item)
+        if not isinstance(item, dict):
+            continue
+        haystack = f"{item.get('name', '')} {item.get('api', '')}".lower()
+        if all(term in haystack for term in terms):
+            exact_matches.append(item)
+        elif any(term in haystack for term in terms):
+            partial_matches.append(item)
 
-    unique_apis = []
-    seen_apis = set()
+    matched_apis = exact_matches if exact_matches else partial_matches
+
+    unique_apis: List[Dict[str, Any]] = []
+    seen_apis: set[str] = set()
     for item in matched_apis:
-        if item["api"] not in seen_apis:
+        api_val = str(item.get("api") or "").strip()
+        if api_val and api_val not in seen_apis:
             unique_apis.append(item)
-            seen_apis.add(item["api"])
-
+            seen_apis.add(api_val)
     return unique_apis
 
 
+def _dedupe_courses(course_lists: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    seen_ids: set = set()
+    merged: List[Dict[str, Any]] = []
+    for clist in course_lists:
+        if not isinstance(clist, list):
+            continue
+        for c in clist:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or c.get("course_name") or len(merged))
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                merged.append(c)
+    return merged
+
+
+async def _fetch_public_courses(
+    session: aiohttp.ClientSession,
+    api: str,
+    headers: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    endpoints = (
+        f"{api}/get/courselist?start=-1",
+        f"{api}/get/courselistnewv2?start=-1",
+        f"{api}/get/courselist",
+        f"{api}/get/courselistnewv2",
+    )
+    collected: List[List[Dict[str, Any]]] = []
+    for url in endpoints[:2]:
+        res = await fetch_appx_html_to_json(session, url, headers)
+        if _is_status_ok(res) and isinstance(res.get("data"), list) and res["data"]:
+            collected.append(res["data"])
+    if not collected:
+        for url in endpoints[2:]:
+            res = await fetch_appx_html_to_json(session, url, headers)
+            if _is_status_ok(res) and isinstance(res.get("data"), list) and res["data"]:
+                collected.append(res["data"])
+    return _dedupe_courses(collected)
+
+
 async def process_folder_wise_course_0(session, api, selected_batch_id, headers, user_id):
-    logging.info(f"User ID: {user_id} - Processing folder-wise course 0")
-    res = await fetch_appx_html_to_json(session, f"{api}/get/allsubjectfrmlivecourseclass?courseid={selected_batch_id}&start=-1", headers)
-    all_outputs = []
+    LOGGER.info("User ID: %s - Processing folder-wise course 0", user_id)
+    res = await fetch_appx_html_to_json(
+        session, f"{api}/get/allsubjectfrmlivecourseclass?courseid={selected_batch_id}&start=-1", headers
+    )
+    all_outputs: List[str] = []
     tasks = []
-    if res and "data" in res:
-        subjects = res["data"]
+
+    subjects = res.get("data") if isinstance(res, dict) else None
+    if isinstance(subjects, list):
         for subject in subjects:
+            if not isinstance(subject, dict):
+                continue
             subjectid = subject.get("subjectid")
+            if subjectid is None:
+                continue
 
-            res2 = await fetch_appx_html_to_json(session, f"{api}/get/alltopicfrmlivecourseclass?courseid={selected_batch_id}&subjectid={subjectid}&start=-1", headers)
-            if res2 and "data" in res2:
-                topics = res2["data"]
-                for topic in topics:
-                    topicid = topic.get("topicid")
+            res2 = await fetch_appx_html_to_json(
+                session,
+                f"{api}/get/alltopicfrmlivecourseclass?courseid={selected_batch_id}&subjectid={subjectid}&start=-1",
+                headers,
+            )
+            topics = res2.get("data") if isinstance(res2, dict) else None
+            if not isinstance(topics, list):
+                continue
 
-                    res3 = await fetch_appx_html_to_json(session, f"{api}/get/livecourseclassbycoursesubtopconceptapiv3?topicid={topicid}&start=-1&courseid={selected_batch_id}&subjectid={subjectid}", headers)
-                    if res3 and "data" in res3:
-                        data = res3["data"]
-                        for item in data:
-                            Title = item.get("Title")
-                            video_id = item.get("id")
-                            ytFlag = item.get("ytFlag")
+            for topic in topics:
+                if not isinstance(topic, dict):
+                    continue
+                topicid = topic.get("topicid")
+                if topicid is None:
+                    continue
 
-                            if item.get("material_type") == "PDF" or item.get("material_type") == "TEST":
-                                Title = item.get("Title")
-                                
-                                pdf_link = appx_decrypt(item.get("pdf_link", "")) if item.get("pdf_link", "") and appx_decrypt(item.get("pdf_link", "")).endswith(".pdf") else None
-                                                              
-                                is_pdf_encrypted = item.get("is_pdf_encrypted")
+                res3 = await fetch_appx_html_to_json(
+                    session,
+                    f"{api}/get/livecourseclassbycoursesubtopconceptapiv3?topicid={topicid}&start=-1&courseid={selected_batch_id}&subjectid={subjectid}",
+                    headers,
+                )
+                data = res3.get("data") if isinstance(res3, dict) else None
+                if not isinstance(data, list):
+                    continue
 
-                                if pdf_link:
-                                    if is_pdf_encrypted == 1 or is_pdf_encrypted == "1":
-                                        key = appx_decrypt(item.get("pdf_encryption_key"))
-                                        if key:
-                                            all_outputs.append(f"{Title}:{pdf_link}*{key}\n")
-                                        else:
-                                            all_outputs.append(f"{Title}:{pdf_link}\n")
-                                    else:
-                                        all_outputs.append(f"{Title}:{pdf_link}\n")
-                                        
-                                pdf_link2 = appx_decrypt(item.get("pdf_link2", "")) if item.get("pdf_link2", "") and appx_decrypt(item.get("pdf_link2", "")).endswith(".pdf") else None
-                                    
-                                is_pdf2_encrypted = item.get("is_pdf2_encrypted")
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    title = str(item.get("Title") or item.get("title") or "Untitled").replace(":", " ").replace("\n", " ").strip()
+                    video_id = item.get("id")
+                    ytFlag = item.get("ytFlag", 0)
+                    material_type = str(item.get("material_type") or "").upper()
 
-                                if pdf_link2:
-                                    if is_pdf2_encrypted == 1 or is_pdf2_encrypted == "1":
-                                        key = appx_decrypt(item.get("pdf2_encryption_key"))
-                                        if key:
-                                            all_outputs.append(f"{Title}:{pdf_link2}*{key}\n")
-                                        else:
-                                            all_outputs.append(f"{Title}:{pdf_link2}\n")
-                                    else:
-                                        all_outputs.append(f"{Title}:{pdf_link2}\n")
-
-                            elif item.get("material_type") == "IMAGE":
-                                thumbnail = item.get("thumbnail")
-                                if thumbnail:
-                                    all_outputs.append(f"{Title}:{thumbnail}\n")
-                                    
-                            elif item.get("material_type") == "VIDEO":
-                                if selected_batch_id is not None and video_id is not None and ytFlag is not None:
-                                    tasks.append(
-                                        fetch_appx_video_id_details_v3(session, api, selected_batch_id, video_id, ytFlag, headers, user_id))
-                                else:
-                                    logging.warning(
-                                        f"User ID: {user_id} - Skipping video due to None value: course_id={selected_batch_id}, video_id={video_id}, ytflag={ytFlag}")
-                    else:
-                        logging.warning(f"User ID: {user_id} - No data found in livecourseclassbycoursesubtopconceptapiv3 API response")
-            else:
-                logging.warning(f"User ID: {user_id} - No data found in alltopicfrmlivecourseclass API response")
-    else:
-        logging.warning(f"User ID: {user_id} - No data found in allsubjectfrmlivecourseclass API response")
+                    if material_type in ("PDF", "TEST", "NOTES"):
+                        all_outputs.extend(_extract_item_pdfs(item, title))
+                    elif material_type == "IMAGE":
+                        thumbnail = item.get("thumbnail") or item.get("file_link")
+                        if thumbnail and str(thumbnail).startswith(("http://", "https://")):
+                            all_outputs.append(f"{title} IMAGE:{thumbnail}\n")
+                    elif material_type == "VIDEO":
+                        if selected_batch_id is not None and video_id is not None:
+                            tasks.append(
+                                fetch_appx_video_id_details_v3(
+                                    session, api, selected_batch_id, video_id, ytFlag, headers, user_id, fallback_item=item
+                                )
+                            )
 
     if tasks:
-        results = await asyncio.gather(*tasks)
-        for res in results:
-            all_outputs.extend(res)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for r in results:
+            if isinstance(r, list):
+                all_outputs.extend(r)
 
     return all_outputs
+
 
 async def process_folder_wise_course_1(session, api, selected_batch_id, headers, user_id):
-    logging.info(f"User ID: {user_id} - Processing folder-wise course 1")
-    res = await fetch_appx_html_to_json(session, f"{api}/get/folder_contentsv2?course_id={selected_batch_id}&parent_id=-1", headers)
-    all_outputs = []
+    LOGGER.info("User ID: %s - Processing folder-wise course 1", user_id)
+    res = await fetch_appx_html_to_json(
+        session, f"{api}/get/folder_contentsv2?course_id={selected_batch_id}&parent_id=-1", headers
+    )
+    all_outputs: List[str] = []
     tasks = []
-    if res and "data" in res:
-        data = res["data"]
+
+    data = res.get("data") if isinstance(res, dict) else None
+    if isinstance(data, list):
         for item in data:
-            Title = item.get("Title")
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("Title") or item.get("title") or "Untitled").replace(":", " ").replace("\n", " ").strip()
             video_id = item.get("id")
-            ytFlag = item.get("ytFlag")
-            
-            if item.get("material_type") == "PDF" or item.get("material_type") == "TEST":
-                Title = item.get("Title")
-                
-                pdf_link = appx_decrypt(item.get("pdf_link", "")) if item.get("pdf_link", "") and appx_decrypt(item.get("pdf_link", "")).endswith(".pdf") else None
-                    
-                is_pdf_encrypted = item.get("is_pdf_encrypted")
+            ytFlag = item.get("ytFlag", 0)
+            material_type = str(item.get("material_type") or "").upper()
 
-                if pdf_link:
-                    if is_pdf_encrypted == 1 or is_pdf_encrypted == "1":
-                        key = appx_decrypt(item.get("pdf_encryption_key"))
-                        if key:
-                            all_outputs.append(f"{Title}:{pdf_link}*{key}\n")
-                        else:
-                            all_outputs.append(f"{Title}:{pdf_link}\n")
-                    else:
-                        all_outputs.append(f"{Title}:{pdf_link}\n")
-                        
-                pdf_link2 = appx_decrypt(item.get("pdf_link2", "")) if item.get("pdf_link2", "") and appx_decrypt(item.get("pdf_link2", "")).endswith(".pdf") else None
-                    
-                is_pdf2_encrypted = item.get("is_pdf2_encrypted")
-
-                if pdf_link2:
-                    if is_pdf2_encrypted == 1 or is_pdf2_encrypted == "1":
-                        key = appx_decrypt(item.get("pdf2_encryption_key"))
-                        if key:
-                            all_outputs.append(f"{Title}:{pdf_link2}*{key}\n")
-                        else:
-                            all_outputs.append(f"{Title}:{pdf_link2}\n")
-                    else:
-                        all_outputs.append(f"{Title}:{pdf_link2}\n")
-
-            elif item.get("material_type") == "IMAGE":
-                thumbnail = item.get("thumbnail")
-                if thumbnail:
-                   all_outputs.append(f"{Title}:{thumbnail}\n")
-                   
-            elif item.get("material_type") == "VIDEO":
-                tasks.append(
-                    fetch_appx_video_id_details_v2(session, api, selected_batch_id, video_id, ytFlag, headers, 1, user_id))
-
-            elif item.get("material_type") == "FOLDER":
-                tasks.append(fetch_appx_folder_contents_v2(session, api, selected_batch_id, item.get("id"), headers, 1, user_id))
+            if material_type in ("PDF", "TEST", "NOTES"):
+                all_outputs.extend(_extract_item_pdfs(item, title))
+            elif material_type == "IMAGE":
+                thumbnail = item.get("thumbnail") or item.get("file_link")
+                if thumbnail and str(thumbnail).startswith(("http://", "https://")):
+                    all_outputs.append(f"{title} IMAGE:{thumbnail}\n")
+            elif material_type == "VIDEO":
+                if video_id is not None:
+                    tasks.append(
+                        fetch_appx_video_id_details_v2(
+                            session, api, selected_batch_id, video_id, ytFlag, headers, 1, user_id, fallback_item=item
+                        )
+                    )
+            elif material_type == "FOLDER":
+                sub_id = item.get("id")
+                if sub_id is not None:
+                    tasks.append(
+                        fetch_appx_folder_contents_v2(session, api, selected_batch_id, sub_id, headers, 1, user_id)
+                    )
 
     if tasks:
-        results = await asyncio.gather(*tasks)
-        for res in results:
-            all_outputs.extend(res)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for r in results:
+            if isinstance(r, list):
+                all_outputs.extend(r)
 
     return all_outputs
-
-    
 
 
 async def process_appxwp(bot: Client, m: Message, user_id: int):
-    loop = asyncio.get_running_loop()
-    CONNECTOR = aiohttp.TCPConnector(limit=100, loop=loop)
+    connector = aiohttp.TCPConnector(limit=100)
+    timeout = aiohttp.ClientTimeout(total=30)
 
-    async with aiohttp.ClientSession(connector=CONNECTOR, loop=loop) as session:
+    async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
         editable = None
         try:
-            editable = await m.reply_text("Enter App Name Or Api")
+            editable = await m.reply_text(
+                "**🔮 AppX (Without Login)**\n\n"
+                "Enter **App Name** (to search) or **App API Domain/URL** (e.g. `minutes12toclatapi.classx.co.in`):"
+            )
 
             try:
                 input1 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
-                api = input1.text
-                await input1.delete(True)
-            except:
-                await editable.edit("Timeout! You took too long to respond")
+                raw_api_input = (input1.text or "").strip()
+                await _safe_delete(input1)
+            except (ListenerTimeout, asyncio.TimeoutError):
+                await editable.edit("⏱️ **Timeout!** You took too long to respond.")
+                return
+            except Exception as exc:
+                LOGGER.exception("freeappx error listening for app/api: %s", exc)
+                await editable.edit(f"❌ **Error:** `{exc}`")
                 return
 
-            if not (api.startswith("http://") or api.startswith("https://")):
-                api = api
-                search_api = [term.strip() for term in api.split()]
-                matches = find_appx_matching_apis(search_api)
+            if not raw_api_input:
+                await editable.edit("❌ **Empty input.** Please enter an App name or API domain.")
+                return
 
-                if matches:
-                    text = ''
-                    for cnt, item in enumerate(matches):
-                        name = item['name']
-                        api = item["api"]
-                        text += f"{cnt + 1}. {name}:{api}\n"
-                        
-                    await editable.edit(f"Send index number of the Batch to download.\n\n{text}")
+            normalized_api = _normalize_appx_api_input(raw_api_input)
+            if normalized_api is None:
+                search_terms = [term.strip() for term in raw_api_input.split() if term.strip()]
+                matches = find_appx_matching_apis(search_terms)
 
-                    try:
-                        input2 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
-                        raw_text2 = input2.text
-                        await input2.delete(True)
-                    except:
-                        await editable.edit("Timeout! You took too long to respond")
-                        return
-                
-                    if input2.text.isdigit() and 1 <= int(input2.text) <= len(matches):
-                        selected_api_index = int(input2.text.strip())
-                        item = matches[selected_api_index - 1]
-                        api = item['api']
-                        selected_app_name = item['name']
-                    else:
-                        await editable.edit("Error: Wrong Index Number")
-                        return
+                if not matches:
+                    await editable.edit(
+                        f"❌ **No AppX matches found for `{raw_api_input}`.**\n\n"
+                        "Try a shorter/exact app name, or paste the AppX API domain directly (e.g. `xyzapi.classx.co.in`)."
+                    )
+                    return
+
+                display_matches = matches[:35]
+                lines = [
+                    f"{cnt + 1}. {item.get('name', 'App')}: {item.get('api', '')}"
+                    for cnt, item in enumerate(display_matches)
+                ]
+                text = "\n".join(lines)
+                extra_note = (
+                    f"\n\nℹ️ Showing first `35` of `{len(matches)}` matches. Type a more specific name if not listed."
+                    if len(matches) > 35
+                    else ""
+                )
+                await editable.edit(f"Send index number of the App:\n\n{text[:3400]}{extra_note}")
+
+                try:
+                    input2 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
+                    raw_text2 = (input2.text or "").strip()
+                    await _safe_delete(input2)
+                except (ListenerTimeout, asyncio.TimeoutError):
+                    await editable.edit("⏱️ **Timeout!** You took too long to respond.")
+                    return
+
+                if raw_text2.isdigit() and 1 <= int(raw_text2) <= len(display_matches):
+                    item = display_matches[int(raw_text2) - 1]
+                    api = _normalize_appx_api_input(str(item.get("api", ""))) or str(item.get("api", "")).rstrip("/")
+                    selected_app_name = str(item.get("name") or api)
                 else:
-                    await editable.edit("No matches found. Enter Correct App Starting Word")
+                    await editable.edit("❌ **Error:** Wrong Index Number.")
                     return
             else:
-                api = "https://" + api.replace("https://", "").replace("http://", "").rstrip("/")
+                api = normalized_api
                 selected_app_name = api
 
-            token = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpZCI6IjEwMTU1NTYyIiwiZW1haWwiOiJhbm9ueW1vdXNAZ21haWwuY29tIiwidGltZXN0YW1wIjoxNzQ1MDc5MzgyLCJ0ZW5hbnRUeXBlIjoidXNlciIsInRlbmFudE5hbWUiOiIiLCJ0ZW5hbnRJZCI6IiIsImRpc3Bvc2FibGUiOmZhbHNlfQ.EfwLhNtbzUVs1qRkMqc3P6ObkKSO0VYWKdAe6GmhdAg"
-            userid = "10155562"
-                
-            headers = {
-                'User-Agent': "okhttp/4.9.1",
-                'Accept-Encoding': "gzip",
-                'client-service': "Appx",
-                'auth-key': "appxapi",
-                'user_app_category': "",
-                'language': "en",
-                'device_type': "ANDROID"
+            public_headers = {
+                "User-Agent": "okhttp/4.9.1",
+                "Accept-Encoding": "gzip, deflate",
+                "client-service": "Appx",
+                "auth-key": "appxapi",
+                "user_app_category": "",
+                "language": "en",
+                "device_type": "ANDROID",
+                "source": "website",
             }
-            
-            await editable.edit("Fetching courses list...")
-            
-            res1 = await fetch_appx_html_to_json(session, f"{api}/get/courselist", headers)
-            res2 = await fetch_appx_html_to_json(session, f"{api}/get/courselistnewv2", headers)
 
-            courses1 = res1.get("data", []) if res1 and res1.get('status') == 200 else []
-            total1 = res1.get("total", 0) if res1 and res1.get('status') == 200 else 0
+            await editable.edit(f"🔍 Fetching public courses list from `{selected_app_name}`...")
+            courses = await _fetch_public_courses(session, api, public_headers)
 
-            courses2 = res2.get("data", []) if res2 and res2.get('status') == 200 else []
-            total2 = res2.get("total", 0) if res2 and res2.get('status') == 200 else 0
-            
-            courses = courses1 + courses2
-            total = total1 + total2
+            if not courses:
+                await editable.edit(
+                    f"❌ **No public courses found on `{selected_app_name}`.**\n\n"
+                    "This AppX server may require login or use a different API URL. "
+                    "Try **🔑 Login Extractors → AppX (v3)**."
+                )
+                return
 
-            if courses:
-                text = ''
-                for cnt, course in enumerate(courses):
-                    name = course["course_name"]
-                    price = course["price"]
-                    text += f"{cnt + 1}. {name} - Rs.{price}\n"
-                
-                if total > 50:
-                    course_details = f"{user_id}_paid_course_details"
-                    with open(f"{course_details}.txt", 'w', encoding='utf-8') as f:
-                        f.write(text)
-                        
-                    caption = (
-                        f"🎓 <b>PAID COURSES LIST</b> 🎓\n\n"
-                        f"📱 <b>APP:</b> {selected_app_name}\n"
-                        f"📚 <b>TOTAL COURSES:</b> {total}\n"
-                        f"📅 <b>DATE:</b> {time_new} IST\n\n"
-                        f"<code>╾───• U G  Extractor Pro •───╼</code>\n\n"
-                        "Send the index number to download course"
-                    )
-                                
-                    await editable.delete(True)
+            lines = []
+            for cnt, course in enumerate(courses):
+                name = str(course.get("course_name") or course.get("title") or "Untitled").strip()
+                price = course.get("price", course.get("final_price", "N/A"))
+                lines.append(f"{cnt + 1}. {name} - Rs.{price}")
+            text = "\n".join(lines) + "\n"
+
+            use_doc_list = len(courses) > 40 or len(text) > 3200
+            msg = None
+
+            if use_doc_list:
+                course_details = f"{user_id}_paid_course_details.txt"
+                with open(course_details, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+                caption = (
+                    f"🎓 <b>COURSES LIST</b> 🎓\n\n"
+                    f"📱 <b>APP:</b> {html.escape(selected_app_name)}\n"
+                    f"📚 <b>TOTAL COURSES:</b> {len(courses)}\n"
+                    f"📅 <b>DATE:</b> {_now_ist_str()} IST\n\n"
+                    f"<code>╾───• {BOT_TEXT} •───╼</code>\n\n"
+                    "Send the index number to extract course"
+                )
+
+                await _safe_delete(editable)
+                editable = None
+                try:
                     msg = await m.reply_document(
-                        document=f"{course_details}.txt",
+                        document=course_details,
                         caption=caption,
-                        file_name=f"paid_course_details.txt"
+                        file_name="course_details.txt",
                     )
-                    
+                finally:
                     try:
-                        os.remove(f"{course_details}.txt")
-                    except:
+                        os.remove(course_details)
+                    except OSError:
                         pass
 
-                    try:
-                        input5 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
-                        raw_text5 = input5.text
-                        await input5.delete(True)
-                    except:
-                        await msg.edit("❌ <b>Timeout!</b>\n\nYou took too long to respond.")
-                        return
-
-                else:
-                    await editable.edit(f"📚 <b>Available Courses</b>\n\n{text}\n\nSend index number of the course to download.")
-                    try:
-                        input5 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
-                        raw_text5 = input5.text
-                        await input5.delete(True)
-                    except:
-                        await editable.edit("❌ <b>Timeout!</b>\n\nYou took too long to respond.")
-                        return
-                
-                if input5.text.isdigit() and 1 <= int(input5.text) <= len(courses):
-                    selected_course_index = int(input5.text.strip())
-                    course = courses[selected_course_index - 1]
-                    selected_batch_id = course['id']
-                    selected_batch_name = course['course_name']
-                    folder_wise_course = course.get("folder_wise_course", "")
-                    clean_batch_name = f"{selected_batch_name.replace('/', '-').replace('|', '-')[:min(244, len(selected_batch_name))]}"
-                    clean_file_name = f"{user_id}_{clean_batch_name}"
-                else:
-                    if total > 50:
-                        await msg.edit("❌ <b>Invalid Input!</b>\n\nPlease send a valid index number from the list.")
-                    else:
-                        await editable.edit("❌ <b>Invalid Input!</b>\n\nPlease send a valid index number from the list.")
-                    return
-        
-                status_msg = await m.reply_text(
-                    "🔄 <b>Processing Course</b>\n"
-                    f"└─ Current: <code>{selected_batch_name}</code>"
-                )
-                
-                start_time = time.time()
-                
-                headers = {
-                    "Client-Service": "Appx",
-                    "Auth-Key": "appxapi",
-                    "source": "website",
-                    "Authorization": token,
-                    "User-ID": userid
-                }
-
-                all_outputs = []
-
-                if folder_wise_course == 0:
-                    logging.info(f"User ID: {user_id} - Processing as non-folder-wise (folder_wise_course = 0)")
-                    all_outputs = await process_folder_wise_course_0(session, api, selected_batch_id, headers, user_id)
-
-                elif folder_wise_course == 1:
-                    logging.info(f"User ID: {user_id} - Processing as folder-wise (folder_wise_course = 1)")
-                    all_outputs = await process_folder_wise_course_1(session, api, selected_batch_id, headers, user_id)
-
-                else:
-                    logging.info(f"User ID: {user_id} - folder_wise_course is neither 0 nor 1. Processing with both methods sequentially.")
-                    outputs_0 = await process_folder_wise_course_0(session, api, selected_batch_id, headers, user_id)
-                    all_outputs.extend(outputs_0)
-                    outputs_1 = await process_folder_wise_course_1(session, api, selected_batch_id, headers, user_id)
-                    all_outputs.extend(outputs_1)
-                
-                locked_count = sum(1 for line in all_outputs if line.startswith("__LOCKED__"))
-                valid_outputs = [
-                    line for line in all_outputs
-                    if line and not line.startswith(("__LOCKED__", "Did Not Found", "User ID:")) and "http" in line
-                ]
-
-                if valid_outputs:
-                    txt_path = f"{clean_file_name}.txt"
-                    with open(txt_path, 'w', encoding='utf-8') as f:
-                        for output_line in valid_outputs:
-                            f.write(output_line)
-
-                    end_time = time.time()
-                    response_time = end_time - start_time
-                    minutes = int(response_time // 60)
-                    seconds = int(response_time % 60)
-
-                    if minutes == 0:
-                        formatted_time = f"{response_time:.2f} seconds" if seconds < 1 else f"{seconds} seconds"
-                    else:
-                        formatted_time = f"{minutes} minutes {seconds} seconds"
-
-                    # Count actual valid links accurately
-                    pdf_count = sum(
-                        1 for line in valid_outputs
-                        if ".pdf" in line.lower() or "PDF:" in line or "PDF2:" in line
-                    )
-                    image_count = sum(
-                        1 for line in valid_outputs
-                        if line.lower().endswith((".jpg\n", ".jpeg\n", ".png\n", ".webp\n")) or "IMAGE:" in line
-                    )
-                    video_count = max(0, len(valid_outputs) - pdf_count - image_count)
-                    drm_count = sum(1 for line in valid_outputs if "*" in line)
-                    total_links = len(valid_outputs)
-
-                    caption = (
-                        f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-                        f"📱 <b>APP:</b> {selected_app_name}\n"
-                        f"📚 <b>BATCH:</b> {selected_batch_name}\n"
-                        f"⏱ <b>EXTRACTION TIME:</b> {formatted_time}\n"
-                        f"📅 <b>DATE:</b> {time_new} IST\n\n"
-                        f"📊 <b>CONTENT STATS</b>\n"
-                        f"├─ 📁 Total Links: {total_links}\n"
-                        f"├─ 🎬 Videos: {video_count}\n"
-                        f"├─ 📄 PDFs: {pdf_count}\n"
-                        f"├─ 🖼 Images: {image_count}\n"
-                        f"├─ 🔐 Protected: {drm_count}\n"
-                        f"└─ 🔒 Locked/Skipped: {locked_count}\n\n"
-                        f"🚀 <b>Extracted by</b>: @{(await app.get_me()).username}\n\n"
-                        f"<code>╾───• {BOT_TEXT} •───╼</code>"
-                    )
-
-                    try:
-                        if total > 50:
-                            await msg.delete()
-                        else:
-                            await editable.delete()
-                        await status_msg.delete()
-                        await m.reply_document(
-                            document=txt_path,
-                            caption=caption,
-                            file_name=f"{clean_batch_name}.txt",
-                        )
-                        if PREMIUM_LOGS:
-                            try:
-                                await app.send_document(
-                                    chat_id=PREMIUM_LOGS,
-                                    document=txt_path,
-                                    caption=caption,
-                                    file_name=f"{clean_batch_name}.txt",
-                                )
-                            except Exception as le:
-                                logging.warning("Skipping PREMIUM_LOGS send in freeappx: %s", le)
-                    except Exception as e:
-                        logging.exception("Error sending document in freeappx: %s", e)
-                        await m.reply_text(f"❌ Error sending document: `{e}`")
-                    finally:
+                try:
+                    input5 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
+                    raw_text5 = (input5.text or "").strip()
+                    await _safe_delete(input5)
+                except (ListenerTimeout, asyncio.TimeoutError):
+                    if msg:
                         try:
-                            if os.path.exists(txt_path):
-                                os.remove(txt_path)
+                            await msg.edit("❌ <b>Timeout!</b>\n\nYou took too long to respond.")
+                        except Exception:
+                            pass
+                    return
+            else:
+                await editable.edit(
+                    f"📚 <b>Available Courses ({len(courses)})</b>\n\n{html.escape(text)}\nSend index number of the course to extract."
+                )
+                try:
+                    input5 = await bot.listen(chat_id=m.chat.id, filters=filters.user(user_id), timeout=120)
+                    raw_text5 = (input5.text or "").strip()
+                    await _safe_delete(input5)
+                except (ListenerTimeout, asyncio.TimeoutError):
+                    await editable.edit("❌ <b>Timeout!</b>\n\nYou took too long to respond.")
+                    return
+
+            if raw_text5.isdigit() and 1 <= int(raw_text5) <= len(courses):
+                course = courses[int(raw_text5) - 1]
+                selected_batch_id = course.get("id")
+                selected_batch_name = str(course.get("course_name") or course.get("title") or "Course")
+                folder_wise_str = str(course.get("folder_wise_course", "")).strip()
+                clean_batch_name = _safe_filename(selected_batch_name, fallback="course")
+                clean_file_name = f"{user_id}_{clean_batch_name}"
+            else:
+                target = msg if use_doc_list else editable
+                if target:
+                    try:
+                        await target.edit("❌ <b>Invalid Input!</b>\n\nPlease send a valid index number from the list.")
+                    except Exception:
+                        await m.reply_text("❌ **Invalid Input!** Please send a valid index number from the list.")
+                return
+
+            status_msg = await m.reply_text(
+                "🔄 <b>Processing Course</b>\n"
+                f"└─ Current: <code>{html.escape(selected_batch_name)}</code>"
+            )
+
+            start_time = time.time()
+            content_headers = {
+                "Client-Service": "Appx",
+                "Auth-Key": "appxapi",
+                "source": "website",
+                "User-Agent": "okhttp/4.9.1",
+            }
+
+            all_outputs: List[str] = []
+            if folder_wise_str == "0":
+                LOGGER.info("User ID: %s - Processing as non-folder-wise (folder_wise_course = 0)", user_id)
+                all_outputs = await process_folder_wise_course_0(session, api, selected_batch_id, content_headers, user_id)
+            elif folder_wise_str == "1":
+                LOGGER.info("User ID: %s - Processing as folder-wise (folder_wise_course = 1)", user_id)
+                all_outputs = await process_folder_wise_course_1(session, api, selected_batch_id, content_headers, user_id)
+            else:
+                LOGGER.info("User ID: %s - folder_wise_course=%r; trying both methods.", user_id, folder_wise_str)
+                all_outputs.extend(await process_folder_wise_course_0(session, api, selected_batch_id, content_headers, user_id))
+                all_outputs.extend(await process_folder_wise_course_1(session, api, selected_batch_id, content_headers, user_id))
+
+            locked_count = sum(1 for line in all_outputs if line.startswith("__LOCKED__"))
+            valid_outputs = [
+                line for line in all_outputs
+                if line and not line.startswith(("__LOCKED__", "Did Not Found", "User ID:")) and "http" in line
+            ]
+
+            if valid_outputs:
+                txt_path = f"{clean_file_name}.txt"
+                with open(txt_path, "w", encoding="utf-8") as f:
+                    for output_line in valid_outputs:
+                        f.write(output_line)
+
+                elapsed = time.time() - start_time
+                mins, secs = int(elapsed // 60), int(elapsed % 60)
+                if mins == 0:
+                    formatted_time = f"{elapsed:.2f} seconds" if secs < 1 else f"{secs} seconds"
+                else:
+                    formatted_time = f"{mins} minutes {secs} seconds"
+
+                pdf_count = sum(
+                    1 for line in valid_outputs
+                    if ".pdf" in line.lower() or "PDF:" in line or "PDF2:" in line
+                )
+                image_count = sum(
+                    1 for line in valid_outputs
+                    if line.lower().endswith((".jpg\n", ".jpeg\n", ".png\n", ".webp\n")) or "IMAGE:" in line
+                )
+                video_count = max(0, len(valid_outputs) - pdf_count - image_count)
+                drm_count = sum(1 for line in valid_outputs if "*" in line)
+                total_links = len(valid_outputs)
+
+                me_username = "Bot"
+                try:
+                    me = await app.get_me()
+                    me_username = me.username or "Bot"
+                except Exception:
+                    pass
+
+                caption = (
+                    f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
+                    f"📱 <b>APP:</b> {html.escape(selected_app_name)}\n"
+                    f"📚 <b>BATCH:</b> {html.escape(selected_batch_name)}\n"
+                    f"⏱ <b>EXTRACTION TIME:</b> {formatted_time}\n"
+                    f"📅 <b>DATE:</b> {_now_ist_str()} IST\n\n"
+                    f"📊 <b>CONTENT STATS</b>\n"
+                    f"├─ 📁 Total Links: {total_links}\n"
+                    f"├─ 🎬 Videos: {video_count}\n"
+                    f"├─ 📄 PDFs: {pdf_count}\n"
+                    f"├─ 🖼 Images: {image_count}\n"
+                    f"├─ 🔐 Protected: {drm_count}\n"
+                    f"└─ 🔒 Locked/Skipped: {locked_count}\n\n"
+                    f"🚀 <b>Extracted by</b>: @{me_username}\n\n"
+                    f"<code>╾───• {BOT_TEXT} •───╼</code>"
+                )
+
+                try:
+                    await _safe_delete(msg if use_doc_list else editable)
+                    await _safe_delete(status_msg)
+                    await m.reply_document(
+                        document=txt_path,
+                        caption=caption,
+                        file_name=f"{clean_batch_name}.txt",
+                    )
+                    if PREMIUM_LOGS:
+                        try:
+                            await app.send_document(
+                                chat_id=PREMIUM_LOGS,
+                                document=txt_path,
+                                caption=caption,
+                                file_name=f"{clean_batch_name}.txt",
+                            )
+                        except Exception as le:
+                            LOGGER.warning("Skipping PREMIUM_LOGS send in freeappx: %s", le)
+                except Exception as e:
+                    LOGGER.exception("Error sending document in freeappx: %s", e)
+                    await m.reply_text(f"❌ Error sending document: `{e}`")
+                finally:
+                    if os.path.exists(txt_path):
+                        try:
+                            os.remove(txt_path)
                         except OSError:
                             pass
-                elif locked_count > 0:
-                    try:
-                        await status_msg.delete()
-                    except Exception:
-                        pass
-                    await m.reply_text(
-                        f"🔒 **0 playable links extracted for `{selected_batch_name}`**\n\n"
-                        f"• **Locked / Unauthorized items:** `{locked_count}`\n"
-                        f"• **App:** `{selected_app_name}`\n\n"
-                        "💡 **Reason:** Is app ke paid batch ke video URLs bina login ke server hide/block karta hai.\n"
-                        "👉 **Solution:** **📥 TXT Downloader → 🔑 Login Extractors → AppX (v3)** me apna account login karke extract karo!"
-                    )
-                else:
-                    raise Exception("No content found in the course")
+            elif locked_count > 0:
+                await _safe_delete(status_msg)
+                await m.reply_text(
+                    f"🔒 **0 playable links extracted for `{selected_batch_name}`**\n\n"
+                    f"• **Locked / Unauthorized items:** `{locked_count}`\n"
+                    f"• **App:** `{selected_app_name}`\n\n"
+                    "💡 **Reason:** Is app ke paid batch ke video URLs bina login ke server hide/block karta hai.\n"
+                    "👉 **Solution:** **📥 TXT Downloader → 🔑 Login Extractors → AppX (v3)** me apna account login karke extract karo!"
+                )
             else:
-                raise Exception("No course found")
+                await _safe_delete(status_msg)
+                await m.reply_text(
+                    f"ℹ️ **No public content found in `{selected_batch_name}`.**\n\n"
+                    "Agar ye paid batch hai to **📥 TXT Downloader → 🔑 Login Extractors → AppX (v3)** se login karke try karo."
+                )
 
         except Exception as e:
-            logging.exception("Error in process_appxwp: %s", e)
-            error_msg = str(e)
+            LOGGER.exception("Error in process_appxwp: %s", e)
+            error_msg = f"❌ **AppX (No Login) Error:** `{e}`"
             if editable:
                 try:
-                    await editable.edit(f"Error: {error_msg}")
+                    await editable.edit(error_msg)
                 except Exception:
-                    await m.reply_text(f"Error: {error_msg}")
+                    await m.reply_text(error_msg)
+            else:
+                await m.reply_text(error_msg)
 
-        finally:
-            await session.close()
-            await CONNECTOR.close()
+
+@app.on_message(filters.command(["appxwp", "freeappx"]) & filters.private)
+async def appxwp_command(client: Client, message: Message):
+    user_id = message.from_user.id if message.from_user else message.chat.id
+    _interactive_set = None
+    try:
+        from Extractor.modules.uploader_hub import _active_interactive_chats as _interactive_set
+        _interactive_set.add(message.chat.id)
+    except Exception:
+        _interactive_set = None
+    try:
+        await process_appxwp(client, message, user_id)
+    finally:
+        if _interactive_set is not None:
+            _interactive_set.discard(message.chat.id)
