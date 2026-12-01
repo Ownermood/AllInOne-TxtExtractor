@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import logging
+import os
 import signal
 
 from Extractor.core.compat import ensure_event_loop  # noqa: F401
@@ -52,14 +53,22 @@ async def boot_bot() -> None:
     if cleanup_task:
         cleanup_task.cancel()
     if getattr(app, "is_connected", False):
-        await app.stop()
+        try:
+            await asyncio.wait_for(app.stop(), timeout=4.0)
+        except Exception:
+            pass
 
 
 def run() -> None:
-    """Run the bot safely on Python 3.10 through 3.14+."""
+    """Run the bot safely on Python 3.10 through 3.14+ with clean Ctrl+C exit."""
     loop = ensure_event_loop()
+    stop_hits = {"count": 0}
 
     def _handle_stop(signum, _frame):
+        stop_hits["count"] += 1
+        if stop_hits["count"] >= 2:
+            LOGGER.info("Force exiting immediately...")
+            os._exit(0)
         LOGGER.info("Received signal %s, shutting down...", signum)
         for task in asyncio.all_tasks(loop):
             task.cancel()
@@ -79,9 +88,16 @@ def run() -> None:
         for task in pending:
             task.cancel()
         if pending:
-            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            try:
+                loop.run_until_complete(
+                    asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=2.0)
+                )
+            except Exception:
+                pass
         if not loop.is_closed():
             loop.close()
+        LOGGER.info("» Bot stopped cleanly. Goodbye!")
+        os._exit(0)
 
 
 if __name__ == "__main__":
