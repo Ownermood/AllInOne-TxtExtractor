@@ -205,6 +205,8 @@ class TestStaticIntegrity(unittest.TestCase):
         from Extractor.modules import start as start_mod
 
         self.assertGreater(len(start_mod._APPX_LIST), 100)
+        self.assertEqual(len(start_mod.CURATED_COACHING_APPS), 49)
+        self.assertEqual(len(start_mod.CURATED_PAGE_KBS), 4)
         kb, total_pages, count = start_mod._build_appx_page_kb("A", 0)
         self.assertGreater(count, 0)
         self.assertGreaterEqual(total_pages, 1)

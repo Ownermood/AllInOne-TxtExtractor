@@ -23,22 +23,22 @@ EXTRACTORS_HUB_TXT = """
 ━━━━━━━━━━━━━━━━━━━━━━━
 <blockquote>Choose a category below to extract `.txt` batch links with one tap:</blockquote>
 
-• **🔥 Popular Apps** — AppX, PW, Classplus, CW, Adda, StudyIQ, KD, Utkarsh, Khan, Exampur
-• **📚 Coaching Apps** — RWA / LastExam / Mission (`/txt`), RG Vikramjeet, E1, Vidya, Ocean, Winners, Mgconcept, Samyak, CPD
+• **🔥 Popular Apps** — AppX, PW, Classplus, CW, Adda, StudyIQ, KD, Utkarsh, Khan, Exampur, MyPathshala
+• **📚 49 Coaching Apps (A–Z)** — RWA, Parmar SSC, RG Vikramjeet, Winners, Ocean, E1, Vidya Bihar, MD Classes, Sahil Sir, Khan, YesOfficer, Study Mantra & 35+ more!
 • **🔓 Without Login** — PW Free, AppX Free, Classplus Free
-• **📓 AppX A–Z** — Browse 1000+ AppX coaching institutes alphabetically
+• **📓 AppX Full Directory** — Browse 1,000+ AppX coaching institutes A–Z
 """
 
 POPULAR_APPS_TXT = """
-🔥 **POPULAR EXTRACTORS (PAGE 1)**
+🔥 **POPULAR EXTRACTORS**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Tap any platform below to start extracting immediately:</blockquote>
+<blockquote>Tap any major platform below to start extracting immediately:</blockquote>
 """
 
 COACHING_APPS_TXT = """
-📚 **COACHING EXTRACTORS (PAGE 2)**
+📚 **ALL COACHING APPS (A–Z | Page {}/{})**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Patched coaching extractors with safe credential parsing, fixed URLs, AES decryption & summary stats:</blockquote>
+<blockquote>49 curated coaching apps with pre-configured APIs — tap any app to extract `.txt` immediately:</blockquote>
 """
 
 WITHOUT_LOGIN_TXT = """

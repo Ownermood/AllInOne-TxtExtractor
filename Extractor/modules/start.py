@@ -79,10 +79,108 @@ MAIN_MENU_KB = InlineKeyboardMarkup([
     ],
 ])
 
+# ── 49 Curated Coaching Apps (A–Z, merged from TXT-EXTRACTOR-main) ────────────
+# Format: (Display Label, API Host, Engine Version)
+CURATED_COACHING_APPS: list[tuple[str, str, str]] = [
+    ("Acharya Classes", "acharyaclassesapi.classx.co.in", "v3"),
+    ("Achievers Academy", "achieversacademyapi.classx.co.in", "v3"),
+    ("Aman Sir English", "amansirenglishapi.classx.co.in", "v2"),
+    ("Anil Sir ITI", "anilsiritiapi.classx.co.in", "v3"),
+    ("App Exampur", "exampurapi.classx.co.in", "v3"),
+    ("Army Study Live", "armystudyliveclassesapi.classx.co.in", "v3"),
+    ("Ashish Singh Lec", "ashishsinghlecturesapi.classx.co.in", "v3"),
+    ("Commando Academy", "commandoacademyapi.appx.co.in", "v3"),
+    ("Dhananjay IAS", "dhananjayiasacademyapi.classx.co.in", "v3"),
+    ("E1 Coaching", "e1coachingcenterapi.classx.co.in", "v3"),
+    ("Education Adda", "educationaddaplusapi.classx.co.in", "v3"),
+    ("GK Cafe", "gkcafeapi.classx.co.in", "v3"),
+    ("Goal Yaan", "goalyaanapi.appx.co.in", "v3"),
+    ("Grow Academy", "growacademyapi.classx.co.in", "v3"),
+    ("Gyan Bindu", "gyanbinduapi.appx.co.in", "v3"),
+    ("MD Classes", "mdclassesapi.classx.co.in", "v3"),
+    ("MG Concept", "mgconceptapi.classx.co.in", "v3"),
+    ("NEET Kaka JEE", "neetkakajeeapi.classx.co.in", "v3"),
+    ("Neo Spark", "neosparkapi.classx.co.in", "v3"),
+    ("NG Learners", "nglearnersapi.classx.co.in", "v3"),
+    ("Nimisha Bansal", "nimishabansalapi.appx.co.in", "v3"),
+    ("Nirman IAS", "nirmaniasapi.classx.co.in", "v3"),
+    ("Note Book", "notebookapi.classx.co.in", "v3"),
+    ("Ocean Gurukul", "oceangurukulsapi.classx.co.in", "v3"),
+    ("Officers Academy", "theofficersacademyapi.classx.co.in", "v3"),
+    ("Parmar SSC", "parmaracademyapi.classx.co.in", "v3"),
+    ("Perfection Academy", "perfectionacademyapi.appx.co.in", "v3"),
+    ("RG Vikramjeet", "rgvikramjeetapi.akamai.net.in", "v3"),
+    ("RK Sir Official", "rksirofficialapi.classx.co.in", "v3"),
+    ("RWA (Rojgar)", "rozgarapinew.teachx.in", "v3"),
+    ("Sachin Academy", "sachinacademyapi.classx.co.in", "v3"),
+    ("Sahil Sir", "quicktrickssahilsirapi.classx.co.in", "v2"),
+    ("Samyak IAS", "samyakapi.classx.co.in", "v3"),
+    ("Sankalp Classes", "sankalpclassesapi.classx.co.in", "v3"),
+    ("Science Fun", "sciencefunapi.classx.co.in", "v3"),
+    ("Space IAS", "spaceiasapi.classx.co.in", "v3"),
+    ("SSC Gurukul", "ssggurukulapi.appx.co.in", "v3"),
+    ("SSC Maker", "sscmakerexampreparationapi.classx.co.in", "v3"),
+    ("Study Mantra", "studymantraapi.classx.co.in", "v3"),
+    ("Target Plus", "targetpluscoachingapi.classx.co.in", "v3"),
+    ("Target UPSC", "targetupscapi.classx.co.in", "v3"),
+    ("Think SSC", "thinksscapi.classx.co.in", "v3"),
+    ("Tutors Adda", "tutorsaddaapi.classx.co.in", "v3"),
+    ("UC Live", "ucliveapi.classx.co.in", "v2"),
+    ("Vidya Bihar", "vidyabiharapi.teachx.in", "v3"),
+    ("VJ Education", "vjeducationapi.appx.co.in", "v3"),
+    ("Winners Institute", "winnersinstituteapi.classx.co.in", "v3"),
+    ("YesOfficer", "yesofficerapi.classx.co.in", "v3"),
+    ("Yodha App", "yodhaappapi.classx.co.in", "v3"),
+]
+
+_CURATED_PER_PAGE = 14
+_CURATED_TOTAL_PAGES = (len(CURATED_COACHING_APPS) + _CURATED_PER_PAGE - 1) // _CURATED_PER_PAGE
+
+
+def _build_curated_page_kb(page: int) -> InlineKeyboardMarkup:
+    page = max(0, min(page, _CURATED_TOTAL_PAGES - 1))
+    start_i = page * _CURATED_PER_PAGE
+    end_i = min(start_i + _CURATED_PER_PAGE, len(CURATED_COACHING_APPS))
+
+    rows: list[list[InlineKeyboardButton]] = []
+    if page == 0:
+        rows.append([
+            InlineKeyboardButton("📄 Patched /txt (RWA/Mission)", callback_data="cmd_txt_"),
+            InlineKeyboardButton("🎯 ClassPlus Direct", callback_data="cmd_cpd_"),
+        ])
+
+    row: list[InlineKeyboardButton] = []
+    for idx in range(start_i, end_i):
+        label = CURATED_COACHING_APPS[idx][0]
+        row.append(InlineKeyboardButton(f"🎓 {label}", callback_data=f"capp_{idx}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+
+    prev_page = (page - 1) % _CURATED_TOTAL_PAGES
+    next_page = (page + 1) % _CURATED_TOTAL_PAGES
+    rows.append([
+        InlineKeyboardButton("« Prev", callback_data=f"cpage_{prev_page}"),
+        InlineKeyboardButton(f"📄 {page + 1}/{_CURATED_TOTAL_PAGES}", callback_data="ignore"),
+        InlineKeyboardButton("Next »", callback_data=f"cpage_{next_page}"),
+    ])
+    rows.append([
+        InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_"),
+        InlineKeyboardButton("🏠 Home", callback_data="home_"),
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+CURATED_PAGE_KBS: list[InlineKeyboardMarkup] = [
+    _build_curated_page_kb(p) for p in range(_CURATED_TOTAL_PAGES)
+]
+
 EXTRACTORS_HUB_KB = InlineKeyboardMarkup([
     [
-        InlineKeyboardButton("🔥 Popular Apps (P1)", callback_data="manual_"),
-        InlineKeyboardButton("📚 Coaching Apps (P2)", callback_data="more_apps_"),
+        InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_"),
+        InlineKeyboardButton("📚 49 Coaching Apps (A–Z)", callback_data="cpage_0"),
     ],
     [
         InlineKeyboardButton("🔮 AppX Versions (v1–v4)", callback_data="menu_appx_"),
@@ -90,7 +188,7 @@ EXTRACTORS_HUB_KB = InlineKeyboardMarkup([
     ],
     [
         InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
-        InlineKeyboardButton("📓 AppX A–Z Directory", callback_data="appxlist"),
+        InlineKeyboardButton("📓 AppX 1000+ Directory", callback_data="appxlist"),
     ],
     [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
 ])
@@ -122,33 +220,11 @@ POPULAR_APPS_KB = InlineKeyboardMarkup([
     ],
     [
         InlineKeyboardButton("⬅️ Hub", callback_data="modes_"),
-        InlineKeyboardButton("Coaching (P2) ➡️", callback_data="more_apps_"),
+        InlineKeyboardButton("📚 49 Coaching Apps ➡️", callback_data="cpage_0"),
     ],
 ])
 
-COACHING_APPS_KB = InlineKeyboardMarkup([
-    [InlineKeyboardButton("📄 RWA / LastExam / Mission (/txt)", callback_data="cmd_txt_")],
-    [
-        InlineKeyboardButton("🏅 RG Vikramjeet", callback_data="cmd_rgv_"),
-        InlineKeyboardButton("🎯 ClassPlus Direct", callback_data="cmd_cpd_"),
-    ],
-    [
-        InlineKeyboardButton("📐 E1 Coaching", callback_data="cmd_e1_"),
-        InlineKeyboardButton("📚 Vidya Bihar", callback_data="cmd_vidya_"),
-    ],
-    [
-        InlineKeyboardButton("🌊 Ocean Gurukul", callback_data="cmd_ocean_"),
-        InlineKeyboardButton("🏆 The Winners", callback_data="cmd_winners_"),
-    ],
-    [
-        InlineKeyboardButton("💡 Mgconcept", callback_data="cmd_mgconcept_"),
-        InlineKeyboardButton("🏛️ Samyak IAS", callback_data="cmd_samyak_"),
-    ],
-    [
-        InlineKeyboardButton("⬅️ Popular (P1)", callback_data="manual_"),
-        InlineKeyboardButton("🏠 Home", callback_data="home_"),
-    ],
-])
+COACHING_APPS_KB = CURATED_PAGE_KBS[0]
 
 APPX_VERSIONS_KB = InlineKeyboardMarkup([
     [
@@ -427,6 +503,33 @@ async def cb_without_login(client: Client, query: CallbackQuery):
         await handle_cp_logic(client, query.message, user_id)
 
 
+@app.on_callback_query(filters.regex(r"^cpage_\d+$"))
+async def cb_curated_page(_: Client, query: CallbackQuery):
+    page = int(query.data.split("_", 1)[1]) % _CURATED_TOTAL_PAGES
+    await query.answer()
+    await _smart_edit(
+        query,
+        script.COACHING_APPS_TXT.format(page + 1, _CURATED_TOTAL_PAGES),
+        reply_markup=CURATED_PAGE_KBS[page],
+    )
+
+
+@app.on_callback_query(filters.regex(r"^capp_\d+$"))
+async def cb_curated_app(client: Client, query: CallbackQuery):
+    idx = int(query.data.split("_", 1)[1])
+    if idx < 0 or idx >= len(CURATED_COACHING_APPS):
+        await query.answer("App not found.", show_alert=True)
+        return
+    name, api, version = CURATED_COACHING_APPS[idx]
+    await query.answer(f"Launching {name}...")
+    if version == "v2":
+        from Extractor.modules.appex_v2 import appex_v2_txt
+        await appex_v2_txt(client, query.message, api, name)
+    else:
+        from Extractor.modules.appex_v3 import appex_v3_txt
+        await appex_v3_txt(client, query.message, api, name)
+
+
 @app.on_callback_query(filters.regex("^ignore$"))
 async def cb_ignore(_: Client, query: CallbackQuery):
     await query.answer()
@@ -439,14 +542,14 @@ _EXTERNAL_CB_PATTERN = (
     r"cp_token_command$|pw_token_command$|cw_token_command$|"
     r"video_watermark_command$|pdf_watermark_command$|topic_command$|"
     r"resset_command$|thummbnail_command$|wattermark_command$|set_token_command$|"
-    r"appxlist$|alpha_|page_|appidx_|pwwp$|appxwp$|cpwp$|ignore$)"
+    r"appxlist$|alpha_|page_|appidx_|cpage_|capp_|pwwp$|appxwp$|cpwp$|ignore$)"
 )
 
 # Static menu navigation map (O(1) instant edit)
 _MENU_ROUTES = {
     "modes_": (script.EXTRACTORS_HUB_TXT, EXTRACTORS_HUB_KB),
     "manual_": (script.POPULAR_APPS_TXT, POPULAR_APPS_KB),
-    "more_apps_": (script.COACHING_APPS_TXT, COACHING_APPS_KB),
+    "more_apps_": (script.COACHING_APPS_TXT.format(1, _CURATED_TOTAL_PAGES), CURATED_PAGE_KBS[0]),
     "menu_appx_": (script.APPX_VERSION_TXT, APPX_VERSIONS_KB),
     "custom_": (script.WITHOUT_LOGIN_TXT, WITHOUT_LOGIN_KB),
     "menu_uploader_": (script.UPLOADER_MENU_TXT, UPLOADER_MENU_KB),
