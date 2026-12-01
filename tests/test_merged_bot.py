@@ -219,6 +219,32 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertIn("/origin", script.HELP_TXT)
         self.assertIn("/settings", script.HELP_TXT)
 
+    def test_all_start_callback_imports_exist(self):
+        start_path = os.path.join(ROOT_DIR, "Extractor", "modules", "start.py")
+        with open(start_path, "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=start_path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("Extractor.modules."):
+                mod_name = node.module.split(".")[-1]
+                mod_path = os.path.join(ROOT_DIR, "Extractor", "modules", f"{mod_name}.py")
+                self.assertTrue(os.path.exists(mod_path), f"Missing module file {mod_path}")
+                with open(mod_path, "r", encoding="utf-8", errors="ignore") as mf:
+                    mtree = ast.parse(mf.read(), filename=mod_path)
+                defined = set()
+                for n in mtree.body:
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        defined.add(n.name)
+                    elif isinstance(n, ast.Assign):
+                        for t in n.targets:
+                            if isinstance(t, ast.Name):
+                                defined.add(t.id)
+                for alias in node.names:
+                    self.assertIn(
+                        alias.name,
+                        defined,
+                        f"start.py imports missing symbol `{alias.name}` from `{node.module}`",
+                    )
+
 
 class TestCompatAndDatabase(unittest.TestCase):
     def test_compat_event_loop_and_sanitize(self):

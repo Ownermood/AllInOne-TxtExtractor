@@ -493,14 +493,14 @@ async def cb_without_login(client: Client, query: CallbackQuery):
         await query.answer("Launching Without-Login extractor...")
 
     if query.data == "pwwp":
-        from Extractor.modules.freepw import handle_pw_logic
-        await handle_pw_logic(client, query.message, user_id)
+        from Extractor.modules.freepw import process_pwwp
+        await process_pwwp(client, query.message, user_id)
     elif query.data == "appxwp":
-        from Extractor.modules.freeappx import handle_appx_logic
-        await handle_appx_logic(client, query.message, user_id)
+        from Extractor.modules.freeappx import process_appxwp
+        await process_appxwp(client, query.message, user_id)
     elif query.data == "cpwp":
-        from Extractor.modules.freecp import handle_cp_logic
-        await handle_cp_logic(client, query.message, user_id)
+        from Extractor.modules.freecp import process_cpwp
+        await process_cpwp(client, query.message, user_id)
 
 
 @app.on_callback_query(filters.regex(r"^cpage_\d+$"))
@@ -688,8 +688,8 @@ async def handle_callback(client: Client, query: CallbackQuery):
         from Extractor.modules.mgconcept import account_login
         await account_login(client, msg)
     elif data == "cmd_samyak_":
-        from Extractor.modules.sam import account_login
-        await account_login(client, msg)
+        from Extractor.modules.sam import account
+        await account(client, msg)
 
     # 6. Uploader, Converters & Forwarder Direct Launchers
     elif data == "cmd_upload_":
