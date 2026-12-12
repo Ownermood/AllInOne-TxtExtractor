@@ -215,14 +215,21 @@ async def pw_login(app, message):
     filename = None
     LOGGER.info("PW login triggered in chat %s", message.chat.id)
     try:
-        query_msg = await app.ask(
-            chat_id=message.chat.id,
-            text=(
-                "🔐 **PW Login — Send either:**\n"
-                "• 🎫 **PW Access Token** _(Recommended — paste directly from `pw.live` → DevTools → LocalStorage → `TOKEN`)_\n"
-                "• 📱 **10-digit Mobile No.** _(without `+91` — note: PW often blocks or rate-limits bot OTP requests)_"
-            ),
-        )
+        try:
+            query_msg = await app.ask(
+                chat_id=message.chat.id,
+                text=ux.card(
+                    "⚡ PHYSICS WALLAH LOGIN",
+                    "In me se koi ek bhejo:\n"
+                    "🎫 PW Access Token (recommended)\n"
+                    "📱 10-digit Mobile No. (bina +91)\n\n"
+                    "👉 PW aksar bot OTP block karta hai, isliye token best hai.",
+                ),
+                timeout=300,
+            )
+        except asyncio.TimeoutError:
+            await message.reply_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail("Time out — kuch nahi aaya. /pw dobara bhejo.")))
+            return
 
         user_input = (query_msg.text or "").strip()
         cleaned_token = clean_pw_token(user_input)
@@ -232,11 +239,17 @@ async def pw_login(app, message):
         if is_phone_input:
             mob = mobile_candidate
             LOGGER.info("PW login attempting OTP for mobile ending in %s", mob[-4:])
-            await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP bhej raha hoon…")))
-            ok, detail, sms_type_used = await asyncio.to_thread(send_pw_otp_sync, mob)
+            status = await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP bhej raha hoon…")))
+
+            try:
+                ok, detail, sms_type_used = await asyncio.wait_for(
+                    asyncio.to_thread(send_pw_otp_sync, mob), timeout=60
+                )
+            except asyncio.TimeoutError:
+                ok, detail, sms_type_used = False, "PW server ne time pe jawab nahi diya", 0
 
             if not ok:
-                await message.reply_text(ux.card(
+                await status.edit_text(ux.card(
                     "⚡ PHYSICS WALLAH LOGIN",
                     ux.fail(f"OTP nahi bhej paaya\nReason: `{detail}`") + "\n\n"
                     "👉 PW aksar automated OTP block karta hai. `pw.live` pe browser me login karke "
@@ -245,18 +258,28 @@ async def pw_login(app, message):
                 return
 
             channel_lbl = "WhatsApp" if sms_type_used == 1 else "SMS"
-            await app.send_message(message.chat.id, ux.card(
+            await status.edit_text(ux.card(
                 "⚡ PHYSICS WALLAH LOGIN",
                 ux.ok(f"OTP chala gaya ({channel_lbl} pe)") + "\n" + ux.info("Apna OTP yahan bhejo"),
             ))
-            otp_msg = await app.ask(message.chat.id, text=ux.info("Jo OTP aaya wahi yahan likho"))
+            try:
+                otp_msg = await app.ask(message.chat.id, text=ux.info("Jo OTP aaya wahi yahan likho"), timeout=300)
+            except asyncio.TimeoutError:
+                await message.reply_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail("Time out — OTP nahi aaya. /pw dobara bhejo.")))
+                return
             otp = (otp_msg.text or "").strip()
 
-            await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP verify kar raha hoon…")))
-            token, err = await asyncio.to_thread(verify_pw_otp_sync, mob, otp)
+            status = await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP verify kar raha hoon…")))
+            try:
+                token, err = await asyncio.wait_for(
+                    asyncio.to_thread(verify_pw_otp_sync, mob, otp), timeout=60
+                )
+            except asyncio.TimeoutError:
+                token, err = None, "PW server ne time pe jawab nahi diya"
             if not token:
-                await message.reply_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail(f"Login nahi hua\nReason: `{err}`")))
+                await status.edit_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail(f"Login nahi hua\nReason: `{err}`")))
                 return
+            await status.edit_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.ok("OTP verify ho gaya")))
 
             dl = ux.card("⚡ PHYSICS WALLAH LOGIN", ux.ok("Login successful") + f"\n🔑 Token: `{token}`")
             await message.reply_text(ux.card(
@@ -310,7 +333,11 @@ async def pw_login(app, message):
             reply_markup=None,
         )
 
-        target_id_msg = await app.ask(message.chat.id, text=ux.info("Course ID yahan bhejo"))
+        try:
+            target_id_msg = await app.ask(message.chat.id, text=ux.info("Course ID yahan bhejo"), timeout=300)
+        except asyncio.TimeoutError:
+            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Time out — Course ID nahi aaya. /pw dobara bhejo.")))
+            return
         target_id = (target_id_msg.text or "").strip()
 
         if target_id not in batch_map:
