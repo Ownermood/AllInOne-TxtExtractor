@@ -1,7 +1,8 @@
 """/e2t — TXT file sorter / cleaner.
 
 Upload a `.txt` batch and the bot returns a clean copy with its lines
-sorted A–Z by title (the text before the first ':'). Every line is kept
+grouped by the `(Subject)` prefix of the title (subjects A–Z, titles A–Z
+inside each; lines with no subject come last). Every line is kept
 byte-for-byte, so any `*key` on an m3u8 line or `[Pass: ...]` on a PDF
 line stays exactly as it was. Only blank lines are dropped; nothing else
 is changed, added or removed.
@@ -30,19 +31,33 @@ _DL_DIR = "downloads"
 
 
 def _title_of(line: str) -> str:
-    """Sort key: the title part before the first ':' in `Title:URL`."""
+    """The title part before the first ':' in `Title:URL`, lowercased."""
     return line.split(":", 1)[0].strip().lower()
 
 
-def _sort_txt_lines(raw_lines):
-    """Drop blank lines, keep every other line byte-exact, sort by title.
+def _subject_of(line: str) -> str:
+    """The `(Subject)` prefix of the title, lowercased; '' if the line has none."""
+    title = line.split(":", 1)[0].strip()
+    if title.startswith("("):
+        end = title.find(")")
+        if end != -1:
+            return title[1:end].strip().lower()
+    return ""
 
-    `sorted` is stable, so lines sharing a title keep their original order,
-    and `*key` / `[Pass: ...]` suffixes are never touched.
+
+def _sort_txt_lines(raw_lines):
+    """Drop blank lines, keep every other line byte-exact, group by subject.
+
+    Lines are grouped by their `(Subject)` prefix with subjects ordered A–Z,
+    and titles ordered A–Z inside each subject. Lines with no `(Subject)`
+    prefix come last. `sorted` is stable, so lines sharing a key keep their
+    original order and `*key` / `[Pass: ...]` suffixes are never touched.
     """
     lines = [ln.rstrip("\n").rstrip("\r") for ln in raw_lines]
     lines = [ln for ln in lines if ln.strip()]
-    return sorted(lines, key=_title_of)
+    # "￿" pushes subject-less lines to the end while keeping named
+    # subjects in A–Z order; the title is the secondary (within-group) key.
+    return sorted(lines, key=lambda ln: (_subject_of(ln) or "￿", _title_of(ln)))
 
 
 async def e2t_flow(client, message: Message):
@@ -53,8 +68,8 @@ async def e2t_flow(client, message: Message):
         await message.reply_text(
             ux.card(
                 "✏️ SORT / CLEAN TXT",
-                "Send me a `.txt` file and I'll sort its links A–Z by title "
-                "and return a clean copy.\n"
+                "Send me a `.txt` file and I'll group its links by subject "
+                "(A–Z), sort titles A–Z inside each, and return a clean copy.\n"
                 "Every link, `*key` and `[Pass: ...]` stays exactly as it is.\n\n"
                 "Type /cancel to stop.",
             )
@@ -121,7 +136,7 @@ async def e2t_flow(client, message: Message):
                 document=out_path,
                 caption=ux.card(
                     "✅ TXT SORTED",
-                    f"{len(sorted_lines)} links, sorted A–Z.\n{ux.credit_link()}",
+                    f"{len(sorted_lines)} links, grouped by subject (A–Z).\n{ux.credit_link()}",
                 ),
             )
         finally:

@@ -953,6 +953,33 @@ class TestEditTxtSorter(unittest.TestCase):
         # [Pass: ...] preserved byte-exact
         self.assertIn("[Pass: my Pass 12]", "\n".join(out))
 
+    def test_groups_by_subject_prefix(self):
+        from Extractor.modules import edit_txt
+
+        sample = [
+            "(Physics) Kinematics : https://p2.m3u8*0123456789abcdef0123456789abcdef\n",
+            "(Chemistry) Mole Concept : https://c1.pdf [Pass: my Pass 1]\n",
+            "(Physics) Alpha Decay : https://p1.m3u8\n",
+            "No Subject Line : https://z.mp4\n",
+            "(Chemistry) Atomic Structure : https://c2.pdf\n",
+            "\n",
+        ]
+        out = edit_txt._sort_txt_lines(sample)
+        self.assertEqual(len(out), 5)
+        # Subjects grouped A-Z, subject-less line last.
+        self.assertEqual(
+            [edit_txt._subject_of(l) for l in out],
+            ["chemistry", "chemistry", "physics", "physics", ""],
+        )
+        # Titles A-Z inside each subject.
+        self.assertTrue(out[0].startswith("(Chemistry) Atomic Structure"))
+        self.assertTrue(out[1].startswith("(Chemistry) Mole Concept"))
+        self.assertTrue(out[2].startswith("(Physics) Alpha Decay"))
+        self.assertTrue(out[3].startswith("(Physics) Kinematics"))
+        # *key and [Pass: ...] preserved byte-exact.
+        self.assertTrue(out[3].endswith("*0123456789abcdef0123456789abcdef"))
+        self.assertIn("[Pass: my Pass 1]", "\n".join(out))
+
     def test_e2t_wired_into_tools_menu(self):
         from Extractor.modules import edit_txt
 
