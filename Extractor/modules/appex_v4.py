@@ -4,6 +4,7 @@ import json
 import cloudscraper
 from pyrogram import filters
 from Extractor import app
+from Extractor.core import ux
 import os
 import asyncio
 import aiohttp
@@ -427,14 +428,13 @@ async def appex_v5_txt(app, message, api, name):
                 np = filename1
                 user_id = message.from_user.id
                 mention = f"User ID: {message.from_user.id}"
-                caption = (
-                    f"࿇ ══━━ {mention} ━━══ ࿇\n\n"
-                    f"🌀 APP NAME : {app_name}\n"
-                    f"============================\n\n"
-                    f"🎯 BATCH NAME : {raw_text2}_{txtn}\n\n"
-                    f"🌐 JOIN US : {join}\n"
-                    f"⌛ TIME TAKEN : {elapsed_time:.1f} seconds\n\n"
-                    f"❄️ DATE : {time_new}"
+                caption = ux.card(
+                    "🎯 BATCH EXTRACTED",
+                    f"📱 App: {app_name}\n"
+                    f"📚 Batch: {raw_text2}_{txtn}\n\n"
+                    f"🌐 Join: {join}\n"
+                    f"⌛ Time: {elapsed_time:.1f}s\n"
+                    f"❄️ Date: {time_new}"
                 )
              #   c_text = (
                     #f"**APP NAME: <b>{app_name}</b>**\n"
