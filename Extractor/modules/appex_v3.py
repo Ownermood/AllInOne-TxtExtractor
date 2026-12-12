@@ -640,8 +640,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
     _list_caption = ux.card(
         f"🎯 {app_name.upper()}",
         _login_line
-        + f"📚 Total {len(valid_ids)} · 💳 Paid {len(paid_ids)} · 🆓 Free {len(free_ids)}\n"
-        + ux.info("Course ID bhejo, ya: paid / free / all")
+        + f"📚 Total {len(valid_ids)} · 💳 Paid {len(paid_ids)} · 🆓 Free {len(free_ids)}"
     )
     plain_FFF = FFF.replace("**", "").replace("`", "")
     file_path = f"{app_name}_batches.txt"
@@ -732,16 +731,14 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 pass
 
         async def _fallback_v2(bid, bmeta, st):
-            # v2_new deletes the two status messages it is handed, so give it
-            # throwaways and leave the single progress panel untouched.
+            # Last resort: folder API. Reuse the single live panel (no extra
+            # sticker/placeholder messages) by passing panel=panel.
             cname = bmeta.get("name", "Course")
             sname = cname.replace(":", "_").replace("/", "_")
-            tmp1 = await message.reply_text("⏳")
-            tmp2 = await message.reply_text("⏳")
             await v2_new(
                 app, message, token, userid, hdr1, app_name, bid, api_base,
                 sname, st, bmeta.get("start", ""), bmeta.get("end", ""),
-                bmeta.get("price", ""), input2, tmp1, tmp2,
+                bmeta.get("price", ""), None, None, None, panel=panel,
             )
 
         # Register this extraction as an active process so /stop can cancel it.
@@ -811,47 +808,45 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             if fetch_err:
                 print(f"course_by_id failed for {raw_text2}: {fetch_err}; trying v2_new fallback")
 
-            if not isinstance(r, dict) or not r.get("data"):
-                try:
-                    await _fallback_v2(raw_text2, meta, start_time)
-                    done_n += 1
-                except Exception as _e2:
-                    fail_n += 1
-                    await message.reply_text(
-                        f"❌ Batch `{raw_text2}` extract nahi hua.\n"
-                        f"• course_by_id: {fetch_err or 'no data'}\n"
-                        f"• fallback bhi fail: `{str(_e2)[:150]}`"
-                    )
-                await _panel_update(_idx, _bname)
-                continue
+            # Walk the course directly: subject -> topic -> class. This runs even
+            # when course_by_id returns no data (some AppX portals like 12MTC do),
+            # so the full tree is pulled instead of only the shallow folder API.
+            # course_by_id above is a 429 guard / name probe only, never a gate.
+            _cname = None
+            if isinstance(r, dict):
+                _data = r.get("data")
+                if isinstance(_data, list) and _data and isinstance(_data[0], dict):
+                    _cname = _data[0].get("course_name")
+                elif isinstance(_data, dict):
+                    _cname = _data.get("course_name")
+            txtn = str(_cname or meta.get("name", raw_text2) or "Course")
+            safe_txtn = txtn.replace(":", "_").replace("/", "_").replace(" ", "_")
+            filename1 = f"{raw_text2}_{safe_txtn}.txt"
 
-            for item in r.get("data", []):
-                txtn = str(item.get("course_name") or meta.get("name", "Course"))
-                safe_txtn = txtn.replace(":", "_").replace("/", "_").replace(" ", "_")
-                filename1 = f"{raw_text2}_{safe_txtn}.txt"
+            walk_err = None
+            async with aiohttp.ClientSession() as session:
+                with open(filename1, "w", encoding="utf-8") as f:
+                    try:
+                        r1 = await fetch(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
+                        for subject in r1.get("data", []):
+                            si = subject.get("subjectid")
+                            sn = subject.get("subject_name")
 
-                async with aiohttp.ClientSession() as session:
-                    with open(filename1, "w", encoding="utf-8") as f:
-                        try:
-                            r1 = await fetch(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
-                            for subject in r1.get("data", []):
-                                si = subject.get("subjectid")
-                                sn = subject.get("subject_name")
+                            r2 = await fetch(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
+                            topics = sorted(r2.get("data", []), key=lambda x: (x.get("topicid") or 0))
 
-                                r2 = await fetch(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
-                                topics = sorted(r2.get("data", []), key=lambda x: x.get("topicid"))
+                            tasks = [handle_course(session, api_base, raw_text2, si, sn, t, hdr1) for t in topics]
+                            all_data = await asyncio.gather(*tasks)
 
-                                tasks = [handle_course(session, api_base, raw_text2, si, sn, t, hdr1) for t in topics]
-                                all_data = await asyncio.gather(*tasks)
+                            for data_lines in all_data:
+                                if data_lines:
+                                    f.writelines(data_lines)
+                    except Exception as e:
+                        walk_err = str(e)
+                        print(f"An error occurred while processing the course: {str(e)}")
 
-                                for data_lines in all_data:
-                                    if data_lines:
-                                        f.writelines(data_lines)
-                        except Exception as e:
-                            print(f"An error occurred while processing the course: {str(e)}")
-                            await message.reply_text(f"❌ Error extracting `{txtn}`: `{e}`")
-                            continue
-
+            _has_content = os.path.exists(filename1) and os.path.getsize(filename1) > 0
+            if _has_content:
                 elapsed_time = time.time() - start_time
                 caption = ux.card(
                     "🎯 COURSE EXTRACTED",
@@ -860,24 +855,42 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                     + ux.LINE + "\n"
                     f"🚀 Extracted by {ux.credit_link()}"
                 )
-
                 try:
-                    if os.path.exists(filename1) and os.path.getsize(filename1) > 0:
-                        await app.send_document(message.chat.id, filename1, caption=caption)
-                        await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
-                        await _archive_txt(app, filename1, app_name, batch_name=txtn, batch_id=raw_text2)
-                    else:
-                        await _fallback_v2(raw_text2, meta, start_time)
+                    await app.send_document(message.chat.id, filename1, caption=caption)
+                    await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
+                    await _archive_txt(app, filename1, app_name, batch_name=txtn, batch_id=raw_text2)
+                    done_n += 1
                 except Exception as e:
                     print(f"An error occurred while sending the document: {str(e)}")
-                    await _fallback_v2(raw_text2, meta, start_time)
+                    try:
+                        await _fallback_v2(raw_text2, meta, start_time)
+                        done_n += 1
+                    except Exception as _e2:
+                        fail_n += 1
+                        await message.reply_text(f"❌ Batch `{raw_text2}` send nahi hua: `{str(_e2)[:150]}`")
                 finally:
                     if os.path.exists(filename1):
                         try:
                             os.remove(filename1)
                         except OSError:
                             pass
-            done_n += 1
+            else:
+                # Walk produced nothing -> last-resort folder API (v2_new).
+                if os.path.exists(filename1):
+                    try:
+                        os.remove(filename1)
+                    except OSError:
+                        pass
+                try:
+                    await _fallback_v2(raw_text2, meta, start_time)
+                    done_n += 1
+                except Exception as _e2:
+                    fail_n += 1
+                    await message.reply_text(
+                        f"❌ Batch `{raw_text2}` extract nahi hua.\n"
+                        f"• walk: {walk_err or fetch_err or 'no content'}\n"
+                        f"• fallback bhi fail: `{str(_e2)[:150]}`"
+                    )
             await _panel_update(_idx, _bname)
 
         # Extraction loop finished (or was stopped): clear the active-process flag.

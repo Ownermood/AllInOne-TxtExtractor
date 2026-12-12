@@ -468,8 +468,7 @@ async def extract_batch(app, message, org_name, batch_id):
             f"🎬 Videos: {video_count}\n"
             f"📄 PDFs: {pdf_count}\n"
             f"📦 Others: {other_count}\n\n"
-            f"🚀 Extracted by: {ux.credit_link()}\n"
-            f"{BOT_TEXT}"
+            f"🚀 Extracted by: {ux.credit_link()}"
         )
 
         try:

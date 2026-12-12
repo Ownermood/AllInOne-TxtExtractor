@@ -22,43 +22,22 @@ BRAND_LINK = "https://t.me/CLAT_OWNER"
 def credit(name: str = "") -> str:
     """Plain-text brand for 'Extracted by' lines (filenames/logs or no-link).
 
-    Precedence: an explicit `name` → an owner-set CREDIT env (not the default
-    bot text) → BRAND. config holds only env constants, so a lazy, guarded
-    import keeps this module free of bot logic while still honouring CREDIT.
+    Always the CLAT OWNER brand, unless an explicit per-extraction `name`
+    override is passed (e.g. a user's own credit). The CREDIT env is
+    intentionally ignored so the brand stays CLAT OWNER on every deployment.
     """
     if name and name.strip():
         return name.strip()
-    try:
-        import config as _c
-        _v = (getattr(_c, "CREDIT", "") or "").strip()
-        _default = (getattr(_c, "BOT_TEXT", "") or "").strip()
-        if _v and _v != _default:
-            return _v
-    except Exception:
-        pass
     return BRAND
 
 
 def credit_link(name: str = "", link: str = "") -> str:
-    """Clickable inline brand, same style as the uploader credit link.
-
-    Renders as an HTML anchor (Pyrogram's default parse mode handles HTML).
-    Text precedence follows credit(); the URL uses an explicit `link`, else an
-    owner-set CREDIT_LINK, else BRAND_LINK.
-    """
+    """Clickable inline brand (HTML anchor; Pyrogram's default parse mode
+    renders HTML). Always CLAT OWNER → BRAND_LINK, unless an explicit `name`
+    / `link` override is passed. CREDIT_LINK env is ignored on purpose."""
     import html as _h
-    by = credit(name)
-    url = (link or "").strip()
-    if not url:
-        try:
-            import config as _c
-            _cl = (getattr(_c, "CREDIT_LINK", "") or "").strip()
-            if _cl:
-                url = _cl
-        except Exception:
-            pass
-    if not url:
-        url = BRAND_LINK
+    by = name.strip() if (name and name.strip()) else BRAND
+    url = (link or "").strip() or BRAND_LINK
     return f'<a href="{_h.escape(url, quote=True)}">{_h.escape(by)}</a>'
 
 

@@ -151,12 +151,16 @@ async def fetch_folder_contents(session, api_base, course_id, folder_id, headers
         logger.error(f"Error fetching folder contents: {e}")
         return []
 
-async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_base, sanitized_course_name, start_time, start, end, pricing, input2, m1, m2):
+async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_base, sanitized_course_name, start_time, start, end, pricing, input2, m1, m2, panel=None):
     """Process and extract course content."""
     try:
-        progress_msg = await message.reply_text(
-            ux.card("🎯 EXTRACTOR", ux.working(f"Batch start: <code>{sanitized_course_name}</code>"))
-        )
+        own_panel = panel is None
+        if own_panel:
+            progress_msg = await message.reply_text(
+                ux.card("🎯 EXTRACTOR", ux.working(f"Batch start: <code>{sanitized_course_name}</code>"))
+            )
+        else:
+            progress_msg = panel
 
         async with aiohttp.ClientSession() as session:
             # Fetch root folder contents
@@ -231,8 +235,7 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                 f"🎬 Videos: {video_count}\n"
                 f"📄 PDFs: {pdf_count}\n"
                 f"🔐 Protected: {encrypted_count}\n\n"
-                f"🚀 Extracted by: {ux.credit_link()}\n"
-                f"{BOT_TEXT}"
+                f"🚀 Extracted by: {ux.credit_link()}"
             )
 
             # Send file
@@ -250,17 +253,20 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
 
             # Delete temporary messages
             for msg in [input2, m1, m2]:
+                if not msg:
+                    continue
                 try:
                     await msg.delete()
                 except:
                     pass
 
-            await progress_msg.edit_text(
-                ux.card(
-                    "🎯 EXTRACTOR",
-                    ux.ok("Extraction complete") + f"\n📚 Processed: {total_items} items\n📤 File bhej diya"
+            if own_panel:
+                await progress_msg.edit_text(
+                    ux.card(
+                        "🎯 EXTRACTOR",
+                        ux.ok("Extraction complete") + f"\n📚 Processed: {total_items} items\n📤 File bhej diya"
+                    )
                 )
-            )
 
     except Exception as e:
         logger.error(f"Error in v2_new: {e}")
