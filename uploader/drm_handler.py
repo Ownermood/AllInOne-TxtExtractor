@@ -22,7 +22,7 @@ import cw_helper
 from hls_keyline import parse_inline_hls_key as _parse_inline_hls_key
 import globals
 from db import db
-from utils import diagnose_failure, shell_safe_url, shell_safe_name
+from utils import diagnose_failure, shell_safe_url, shell_safe_name, mask_key
 import ui
 from vars import OWNER, CREDIT, CREDIT_LINK
 from vars import api_url, api_token
@@ -1126,6 +1126,10 @@ async def drm_handler(bot: Client, m: Message):
                 _pdf_pass = _mpass.group(1).strip()
                 links[i][0] = re.sub(r'\s*\[Pass:\s*[^\]]*\]', '', links[i][0]).strip()
 
+            # Defensive: a user key can only be *<32hex> on the URL, but if it
+            # ever rides in the title, strip it so no key leaks into file name.
+            links[i][0] = re.sub(r'\*[0-9a-fA-F]{32}\b', '', links[i][0]).strip()
+
             name1 = links[i][0].replace("(", "[").replace(")", "]").replace("_", "").replace("\t", "").replace(":", "").replace("/", "").replace("+", "").replace("#", "").replace("|", "").replace("@", "").replace("*", "").replace(".", "").replace("https", "").replace("http", "").replace("rickcoder007", "").replace("Rick_Johnson", "").strip()
             # FIX: If name1 matches the protocol (like 'https') or is empty after stripping, assign a default
             if not name1 or name1.lower() in ["https", "http", ""]:
@@ -1334,7 +1338,7 @@ async def drm_handler(bot: Client, m: Message):
 
         # Step 2: Overwrite url with the resolved link
               url = final_url
-              print(f"⚡ DragoAPI link detected → base_url={base_url}, appxkey={appxkey}")
+              print(f"⚡ DragoAPI link detected → base_url={mask_key(base_url)}, appxkey={mask_key(appxkey)}")
             elif "dragoapi.vercel.app" in url and ".mkv" in url:
               r = requests.get(url, timeout=10, allow_redirects=True)
 

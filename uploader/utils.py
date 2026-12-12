@@ -121,6 +121,23 @@ def shell_safe_name(name: str) -> str:
     """Drop characters from a file title that are special inside shell quotes."""
     return (name or "").translate(_SHELL_NAME_BAD).strip()
 
+# KID:KEY pairs or a bare >=16-hex key (covers 32-hex inline keys and KIDs).
+_KEY_MATERIAL = re.compile(r"[0-9a-fA-F]{16,}(?::[0-9a-fA-F]{16,})?")
+
+
+def mask_key(text):
+    """Hide key material in anything shown on screen, logged, sent to Telegram,
+    or put in a file name. Replaces KID:KEY pairs and bare >=16-hex keys with a
+    fixed placeholder so no part of the key is ever revealed — the key is the
+    user's own private value.
+
+    This is display-only: the real key is still passed to mp4decrypt and still
+    written in the TXT file (the download needs it). Only logged/printed/sent
+    text is scrubbed."""
+    if not text:
+        return text
+    return _KEY_MATERIAL.sub("🔑 key hidden", str(text))
+
 # ── Animated upload bar ────────────────────────────────────────────────────────
 _FILLED  = "█"
 _EMPTY   = "░"

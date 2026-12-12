@@ -14,7 +14,7 @@ import subprocess
 import math
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-from utils import progress_bar, safe_keys, shell_safe_url, shell_safe_name
+from utils import progress_bar, safe_keys, shell_safe_url, shell_safe_name, mask_key
 from pyrogram import Client
 from pyrogram.types import Message
 from pathlib import Path  
@@ -112,7 +112,7 @@ async def decrypt_and_merge_video(mpd_url, keys_string, output_path, output_name
         if not shutil.which("mp4decrypt"):
             print("❌ 'mp4decrypt' not found — install Bento4.")
 
-        print(f"🔑 Keys: {keys_string}")
+        print("🔑 Keys: hidden")
 
         # ── Step 1: Download with aria2c if installed, else native yt-dlp ─────
         aria_args = "-x 16 -j 16 -k 1M -s 16 --retry-wait=3 --max-tries=10 --allow-overwrite=true --auto-file-renaming=false"
@@ -128,13 +128,13 @@ async def decrypt_and_merge_video(mpd_url, keys_string, output_path, output_name
             f'--hls-use-mpegts '
         )
         cmd1 = f'{base_cmd}{aria_part}"{mpd_url}"'
-        print(f"▶️ Downloading: {cmd1}")
+        print(f"▶️ Downloading: {mask_key(cmd1)}")
         rc, _, err = await _run_shell_capture(cmd1)
         if rc != 0 and use_aria:
             print("⚠️ aria2c download failed, retrying with native yt-dlp...")
             rc, _, err = await _run_shell_capture(f'{base_cmd}"{mpd_url}"')
         if rc != 0:
-            print(f"❌ Download Failed: {err}")
+            print(f"❌ Download Failed: {mask_key(err)}")
             return None
 
         # Step 2: Detect downloaded files
@@ -162,14 +162,14 @@ async def decrypt_and_merge_video(mpd_url, keys_string, output_path, output_name
 
         # Run mp4decrypt with capture (non-blocking)
         cmd_v = f'mp4decrypt {keys_string} "{video_file}" "{decrypted_video}"'
-        print(f"🔓 Decrypting Video: {cmd_v}")
+        print(f"🔓 Decrypting Video: {mask_key(cmd_v)}")
         rc_v, out_v, err_v = await _run_shell_capture(cmd_v)
         if rc_v != 0:
-             print(f"❌ mp4decrypt (Video) Failed: {err_v or out_v}")
+             print(f"❌ mp4decrypt (Video) Failed: {mask_key(err_v or out_v)}")
 
         if audio_file:
             cmd_a = f'mp4decrypt {keys_string} "{audio_file}" "{decrypted_audio}"'
-            print(f"🔓 Decrypting Audio: {cmd_a}")
+            print(f"🔓 Decrypting Audio: {mask_key(cmd_a)}")
             await _run_shell_capture(cmd_a)
 
         # Cleanup original encrypted files to save space
@@ -185,11 +185,11 @@ async def decrypt_and_merge_video(mpd_url, keys_string, output_path, output_name
         else:
              cmd_merge = f'ffmpeg -y -i "{decrypted_video}" -c copy -movflags +faststart "{final_file}"'
              
-        print(f"🔄 Merging: {cmd_merge}")
+        print(f"🔄 Merging: {mask_key(cmd_merge)}")
         rc_m, _, err_m = await _run_shell_capture(cmd_merge)
-        
+
         if rc_m != 0:
-             print(f"❌ FFmpeg Merge Failed: {err_m}")
+             print(f"❌ FFmpeg Merge Failed: {mask_key(err_m)}")
              # Don't return None yet, maybe video exists?
         
         # Cleanup decrypted intermediates
@@ -204,7 +204,7 @@ async def decrypt_and_merge_video(mpd_url, keys_string, output_path, output_name
         return str(final_file)
 
     except Exception as e:
-        print(f"🔥 Error in decrypt_and_merge_video: {e}")
+        print(f"🔥 Error in decrypt_and_merge_video: {mask_key(e)}")
         return None
 
 async def run(cmd):
@@ -533,8 +533,8 @@ async def download_video(url, cmd, name, check_duration=True):
         download_cmd = f'{cmd} -R 10 --fragment-retries 15 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 16 -k 1M -s 16" --no-check-certificates'
     else:
         download_cmd = f'{cmd} -R 10 --fragment-retries 15 --concurrent-fragments 16 --no-check-certificates'
-    print(download_cmd)
-    logging.info(download_cmd)
+    print(mask_key(download_cmd))
+    logging.info(mask_key(download_cmd))
 
     rc, _, err = await _run_shell_capture(download_cmd)
 
