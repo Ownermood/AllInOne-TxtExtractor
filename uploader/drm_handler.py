@@ -316,8 +316,17 @@ _SMALL_CAPS = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ᴀʙᴄᴅᴇꜰɢʜ
 def _clat_caption(count, title, topic_name, batch):
     """Default caption (Settings > Caption > Index style):
     Index / Title / Topic / Batch / Extracted By (clickable credit link)."""
-    by = str(globals.CR or CREDIT or "CLAT OWNER").strip().strip("➥🌷 ").strip() or "CLAT OWNER"
-    link = str(globals.CR_LINK or CREDIT_LINK or "https://t.me/CLAT_OWNER").strip()
+    # Default brand is CLAT OWNER. Only override when the user has set a custom
+    # Credit (Settings > Add Credit); the untouched config default is treated as
+    # "not set" so the generic bot name never leaks into this caption.
+    by = "CLAT OWNER"
+    link = "https://t.me/CLAT_OWNER"
+    _cur_cr = str(globals.CR or "").strip().strip("➥🌷 ").strip()
+    if _cur_cr and _cur_cr != str(CREDIT or "").strip():
+        by = _cur_cr
+        _cur_link = str(globals.CR_LINK or "").strip()
+        if _cur_link and _cur_link != str(CREDIT_LINK or "").strip():
+            link = _cur_link
     parts = [
         f"<b>Index:</b> {str(count).zfill(3)}",
         f"<b>Title:</b> {_html.escape(str(title or 'Untitled').strip()[:400])}",
