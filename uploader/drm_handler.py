@@ -1582,21 +1582,28 @@ async def drm_handler(bot: Client, m: Message):
                                         pin_msg = await bot.send_message(channel_id, f"**{t_name}**", reply_to_message_id=upload_thread_id)
                                     else:
                                         pin_msg = await bot.send_message(channel_id, f"**{t_name}**")
-                                    await pin_msg.pin(disable_notification=True)
+                                    # Mark this subject done as soon as the header is sent, so
+                                    # the dedup holds even where pinning isn't allowed (e.g. a
+                                    # bot DM). Otherwise the header reposts before every file.
+                                    last_pinned_topic = t_name
                                     _grp = _topic_group(links[i][0], name1)
                                     if not is_forum and _grp != "Untitled" and _grp not in topic_seen:
                                         topic_seen[_grp] = pin_msg.id
                                         topic_index.append((_grp, pin_msg.id))
-                                    # Attempt to delete the system "pinned a message" notification
+                                    # Pinning is best-effort and must not undo the dedup above.
                                     try:
-                                        sys_msg = await bot.get_messages(channel_id, pin_msg.id + 1)
-                                        if sys_msg and sys_msg.service and sys_msg.pinned_message:
-                                            await sys_msg.delete()
-                                    except:
-                                        pass
-                                    last_pinned_topic = t_name
+                                        await pin_msg.pin(disable_notification=True)
+                                        # Attempt to delete the system "pinned a message" notification
+                                        try:
+                                            sys_msg = await bot.get_messages(channel_id, pin_msg.id + 1)
+                                            if sys_msg and sys_msg.service and sys_msg.pinned_message:
+                                                await sys_msg.delete()
+                                        except:
+                                            pass
+                                    except Exception as e_pin:
+                                        print(f"Could not pin topic header {t_name}: {e_pin}")
                                 except Exception as e:
-                                    print(f"Failed to pin topic {t_name}: {e}")
+                                    print(f"Failed to post topic header {t_name}: {e}")
                         # ------------------------------------
 
                         # Unified New Caption Style
