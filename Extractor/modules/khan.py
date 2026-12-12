@@ -15,6 +15,7 @@ from pyrogram.enums import ParseMode
 from config import CHANNEL_ID, THUMB_URL,BOT_TEXT
 import zipfile
 from io import BytesIO
+from Extractor.core import ux
 
 try:
     from Extractor.modules.txt_archive import archive_txt as _archive_txt
@@ -40,8 +41,7 @@ async def khan_login(app: Client, message: Message):
         
         # Initial message
         editable = await message.reply_text(
-            "🔹 <b>KGS EXTRACTOR PRO</b> 🔹\n\n"
-            "Send <b>ID & Password</b> in this format: <code>ID*Password</code>"
+            ux.card("🎯 KHAN GS", "ID & Password is format me bhejo: <code>ID*Password</code>")
         )
         
         input1 = await app.listen(chat_id=message.chat.id)
@@ -50,8 +50,7 @@ async def khan_login(app: Client, message: Message):
         
         if '*' not in raw_text:
             await editable.edit_text(
-                "❌ <b>Invalid format!</b>\n\n"
-                "Please send ID and password in this format: <code>ID*Password</code>"
+                ux.card("🎯 KHAN GS", ux.fail("Galat format, ID aur password is format me bhejo: <code>ID*Password</code>"))
             )
             return
             
@@ -76,12 +75,12 @@ async def khan_login(app: Client, message: Message):
             async with aiohttp.ClientSession() as session:
                 async with session.post(login_url, headers=headers, data=data, timeout=TIMEOUT) as response:
                     if response.status != 200:
-                        await editable.edit_text("❌ <b>Login Failed!</b>\n\nPlease check your credentials and try again.")
+                        await editable.edit_text(ux.card("🎯 KHAN GS", ux.fail("Login fail, credentials check karke dobara try karo")))
                         return
                     
                     response_data = await response.json()
                     if "token" not in response_data:
-                        await editable.edit_text("❌ <b>Login Failed!</b>\n\nToken not found in response.")
+                        await editable.edit_text(ux.card("🎯 KHAN GS", ux.fail("Login fail, token nahi mila")))
                         return
                         
                     token = response_data["token"]
@@ -94,13 +93,13 @@ async def khan_login(app: Client, message: Message):
             async with aiohttp.ClientSession() as session:
                 async with session.get(courses_url, headers=headers, timeout=TIMEOUT) as response:
                     if response.status != 200:
-                        await editable.edit_text("❌ Failed to fetch courses.")
+                        await editable.edit_text(ux.card("🎯 KHAN GS", ux.fail("Courses fetch nahi hue")))
                         return
                         
                     courses = await response.json()
                     
             if not courses:
-                await editable.edit_text("❌ No courses found in your account.")
+                await editable.edit_text(ux.card("🎯 KHAN GS", ux.fail("Account me koi course nahi mila")))
                 return
                 
             # Format batch information
@@ -112,17 +111,18 @@ async def khan_login(app: Client, message: Message):
                 batch_ids.append(str(course['id']))
                 
             await editable.edit_text(
-                f"✅ <b>Login Successful!</b>\n\n"
-                f"🆔 <b>Credentials:</b> <code>{raw_text}</code>\n\n"
-                f"📚 <b>Available Batches:</b>\n\n{batch_text}"
+                ux.card("🎯 KHAN GS BATCHES", ux.ok("Login successful") + f"\n\n{batch_text}")
             )
             
             # Ask for batch selection
             input2 = await app.ask(
                 message.chat.id,
-                f"<b>📥 Send the Batch ID to download</b>\n\n"
-                f"<b>💡 For ALL batches:</b> <code>{'&'.join(batch_ids)}</code>\n\n"
-                f"<i>Supports multiple IDs separated by '&'</i>"
+                ux.card(
+                    "🎯 KHAN GS",
+                    "👉 Download ke liye Batch ID bhejo\n\n"
+                    f"Sabhi batches ke liye: <code>{'&'.join(batch_ids)}</code>\n"
+                    "Multiple IDs '&' se alag karke bhejo"
+                )
             )
             
             selected_ids = input2.text.strip().split('&')
@@ -133,14 +133,13 @@ async def khan_login(app: Client, message: Message):
             for batch_id in selected_ids:
                 batch_id = batch_id.strip()
                 progress_msg = await message.reply_text(
-                    "🔄 <b>Processing Large Batch</b>\n"
-                    f"└─ Initializing batch: <code>{batch_id}</code>"
+                    ux.card("🎯 KHAN GS", ux.working(f"Batch start: <code>{batch_id}</code>"))
                 )
                 
                 # Get batch details
                 selected_batch = next((b for b in courses if str(b['id']) == batch_id), None)
                 if not selected_batch:
-                    await progress_msg.edit_text(f"❌ Invalid batch ID: {batch_id}")
+                    await progress_msg.edit_text(ux.card("🎯 KHAN GS", ux.fail(f"Galat batch ID: {batch_id}")))
                     continue
                     
                 # Extract content
@@ -148,11 +147,11 @@ async def khan_login(app: Client, message: Message):
                 
         except Exception as e:
             logger.error(f"Error in login process: {e}")
-            await editable.edit_text(f"❌ <b>Error during login:</b>\n<code>{str(e)}</code>")
+            await editable.edit_text(ux.card("🎯 KHAN GS", ux.fail(f"Login error: <code>{str(e)}</code>")))
             
     except Exception as e:
         logger.error(f"Error in khan_login: {e}")
-        await message.reply_text(f"❌ <b>An error occurred:</b>\n<code>{str(e)}</code>")
+        await message.reply_text(ux.card("🎯 KHAN GS", ux.fail(f"Error: <code>{str(e)}</code>")))
 
 async def extract_content(app, message, headers, batch, progress_msg):
     """Extract content with improved error handling and workers."""
@@ -166,13 +165,13 @@ async def extract_content(app, message, headers, batch, progress_msg):
         async with aiohttp.ClientSession() as session:
             async with session.get(lessons_url, headers=headers, timeout=TIMEOUT) as response:
                 if response.status != 200:
-                    await progress_msg.edit_text("❌ Failed to fetch lessons.")
+                    await progress_msg.edit_text(ux.card("🎯 KHAN GS", ux.fail("Lessons fetch nahi hue")))
                     return
                 lessons = await response.json()
                 
         total_lessons = len(lessons)
         if not total_lessons:
-            await progress_msg.edit_text("❌ No lessons found in this batch.")
+            await progress_msg.edit_text(ux.card("🎯 KHAN GS", ux.fail("Is batch me koi lesson nahi mila")))
             return
             
         # Initialize content storage
@@ -205,17 +204,17 @@ async def extract_content(app, message, headers, batch, progress_msg):
                     completed += 1
                     if completed % 3 == 0:
                         await progress_msg.edit_text(
-                            f"🔄 <b>Processing Large Batch</b>\n"
-                            f"├─ Progress: {completed}/{total_lessons} lessons\n"
-                            f"├─ Links found: {len(all_urls)}\n"
-                            f"└─ Please wait..."
+                            ux.card(
+                                "🎯 KHAN GS",
+                                ux.working(f"{completed}/{total_lessons} lessons") + f"\n🔗 Links: {len(all_urls)}"
+                            )
                         )
                 except Exception as e:
                     logger.error(f"Error processing lesson: {e}")
                     continue
                     
         if not all_urls:
-            await progress_msg.edit_text("❌ No content found in this batch.")
+            await progress_msg.edit_text(ux.card("🎯 KHAN GS", ux.fail("Is batch me koi content nahi mila")))
             return
             
         # Create simple txt file with URLs
@@ -245,20 +244,19 @@ async def extract_content(app, message, headers, batch, progress_msg):
         duration = time.time() - start_time
         minutes, seconds = divmod(duration, 60)
         
-        caption = (
-            f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-            f"📱 <b>APP:</b> Khan GS\n"
-            f"📚 <b>BATCH:</b> {batch_name} (ID: {batch_id})\n"
-            f"⏱ <b>EXTRACTION TIME:</b> {int(minutes):02d}:{int(seconds):02d}\n"
-            f"📅 <b>DATE:</b> {datetime.now(pytz.timezone('Asia/Kolkata')).strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
-            f"📊 <b>CONTENT STATS</b>\n"
-            f"├─ 📁 Total Links: {len(all_urls)}\n"
-            f"├─ 🎬 Videos: {video_count}\n"
-            f"├─ 📄 PDFs: {pdf_count}\n"
-            f"├─ 📦 Others: {other_count}\n"
-            f"└─ 📚 Topics: {len(topic_wise_content)}\n\n"
-            f"🚀 <b>Extracted by:</b> @{(await app.get_me()).username}\n\n"
-            f"<code>╾───• {BOT_TEXT} •───╼</code>"
+        caption = ux.card(
+            "🎯 KHAN GS EXTRACTED",
+            f"📱 App: Khan GS\n"
+            f"📚 Batch: {batch_name} (ID: {batch_id})\n"
+            f"⏱ Time: {int(minutes):02d}:{int(seconds):02d}\n"
+            f"📅 Date: {datetime.now(pytz.timezone('Asia/Kolkata')).strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
+            f"📁 Total: {len(all_urls)}\n"
+            f"🎬 Videos: {video_count}\n"
+            f"📄 PDFs: {pdf_count}\n"
+            f"📦 Others: {other_count}\n"
+            f"📚 Topics: {len(topic_wise_content)}\n\n"
+            f"🚀 Extracted by: @{(await app.get_me()).username}\n"
+            f"{BOT_TEXT}"
         )
         
         # Send files
@@ -267,7 +265,7 @@ async def extract_content(app, message, headers, batch, progress_msg):
             await app.send_document(
                 message.chat.id,
                 document=txt_filename,
-                caption=f"{caption}\n\n💡 This file contains simple URL list",
+                caption=f"{caption}\n\n👉 Simple URL list file",
                 parse_mode=ParseMode.HTML
             )
             await app.send_document(CHANNEL_ID, document=txt_filename, caption=caption)
@@ -278,24 +276,23 @@ async def extract_content(app, message, headers, batch, progress_msg):
                 await app.send_document(
                     message.chat.id,
                     document=zip_filename,
-                    caption=f"{caption}\n\n💡 This ZIP contains topic-wise content",
+                    caption=f"{caption}\n\n👉 Topic-wise content ZIP",
                     parse_mode=ParseMode.HTML
                 )
                 await app.send_document(CHANNEL_ID, document=zip_filename, caption=caption)
             
             # Final status
             await progress_msg.edit_text(
-                "✅ <b>Extraction completed successfully!</b>\n\n"
-                f"📊 <b>Final Status:</b>\n"
-                f"├─ Processed: {total_lessons} lessons\n"
-                f"├─ Total Links: {len(all_urls)}\n"
-                f"└─ Files sent: ✅\n\n"
-                f"Thank you for using 𝐏𝐑𝐎 𝐄𝐗𝐓𝐑𝐀𝐂𝐓𝐎𝐑 🫵! 🌟"
+                ux.card(
+                    "🎯 KHAN GS",
+                    ux.ok("Extraction complete") +
+                    f"\n📂 Lessons: {total_lessons}\n🔗 Links: {len(all_urls)}\n📤 Files bhej diye"
+                )
             )
             
         except Exception as e:
             logger.error(f"Error sending files: {e}")
-            await progress_msg.edit_text(f"❌ Error sending files: {str(e)}")
+            await progress_msg.edit_text(ux.card("🎯 KHAN GS", ux.fail(f"File bhejne me error: {str(e)}")))
             
         finally:
             # Cleanup
@@ -309,9 +306,7 @@ async def extract_content(app, message, headers, batch, progress_msg):
     except Exception as e:
         logger.error(f"Error in extract_content: {e}")
         await progress_msg.edit_text(
-            "❌ <b>An error occurred during extraction</b>\n\n"
-            f"Error details: <code>{str(e)}</code>\n\n"
-            "Please try again or contact support."
+            ux.card("🎯 KHAN GS", ux.fail(f"Extraction error: <code>{str(e)}</code>") + "\nDobara try karo")
         )
 
 def process_lesson(lesson, headers, timeout):

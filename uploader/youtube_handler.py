@@ -10,6 +10,7 @@ from pyrogram.types import Message
 from vars import CREDIT, cookies_file_path
 import globals
 from utils import shell_safe_url, shell_safe_name
+from Extractor.core import ux
 
 #==============================================================================================================================
 
@@ -29,7 +30,7 @@ def _normalize_yt_entry_url(raw_url: str) -> str:
 
 async def cookies_handler(client: Client, m: Message):
     editable = await m.reply_text(
-        "**Please upload the YouTube Cookies file (.txt format).**",
+        ux.card("🍪 YT COOKIES", "YouTube cookies file (.txt) upload karo"),
         quote=True
     )
 
@@ -38,12 +39,12 @@ async def cookies_handler(client: Client, m: Message):
         try:
             input_message: Message = await client.listen(m.chat.id, timeout=120)
         except asyncio.TimeoutError:
-            await editable.edit_text("⌛ No file received. Send /cookies again when ready.")
+            await editable.edit_text(ux.card("🍪 YT COOKIES", ux.fail("Koi file nahi mili, taiyaar ho to /cookies dobara bhejo")))
             return
 
         # Validate the uploaded file
         if not input_message.document or not (input_message.document.file_name or "").lower().endswith(".txt"):
-            await m.reply_text("Invalid file type. Please upload a .txt file.")
+            await m.reply_text(ux.card("🍪 YT COOKIES", ux.fail("Galat file, .txt file upload karo")))
             return
 
         # Download the cookies file
@@ -64,11 +65,11 @@ async def cookies_handler(client: Client, m: Message):
         await editable.delete()
         await input_message.delete()
         await m.reply_text(
-            "✅ Cookies updated successfully.\n📂 Saved in `youtube_cookies.txt`."
+            ux.card("🍪 YT COOKIES", ux.ok("Cookies update ho gaye") + "\n📂 youtube_cookies.txt me save hai")
         )
 
     except Exception as e:
-        await m.reply_text(f"__**Failed Reason**__\n<blockquote>{str(e)}</blockquote>")
+        await m.reply_text(ux.card("🍪 YT COOKIES", ux.fail(f"{str(e)}")))
         
 #==============================================================================================================================
 async def getcookies_handler(client: Client, m: Message):
@@ -77,19 +78,19 @@ async def getcookies_handler(client: Client, m: Message):
         await client.send_document(
             chat_id=m.chat.id,
             document=cookies_file_path,
-            caption="Here is the `youtube_cookies.txt` file."
+            caption=ux.card("🍪 YT COOKIES", "Ye raha youtube_cookies.txt file")
         )
     except Exception as e:
-        await m.reply_text(f"⚠️ An error occurred: {str(e)}")     
+        await m.reply_text(ux.card("🍪 YT COOKIES", ux.fail(f"{str(e)}")))
 
 #==========================================================================================================================================================================================
 async def ytm_handler(bot: Client, m: Message):
     user_id = m.from_user.id if m.from_user else m.chat.id
-    editable = await m.reply_text("**Input Type**\n\n<blockquote><b>01 •Send me the .txt file containing YouTube links\n02 •Send Single link or Set of YouTube multiple links</b></blockquote>")
+    editable = await m.reply_text(ux.card("🎵 YOUTUBE → MP3", "Input type:\n1️⃣ YouTube links wali .txt file bhejo\n2️⃣ Ek ya kai YouTube links bhejo"))
     try:
         input: Message = await bot.listen(editable.chat.id, timeout=120)
     except asyncio.TimeoutError:
-        await editable.edit_text("⌛ Nothing received. Send /ytm again when ready.")
+        await editable.edit_text(ux.card("🎵 YOUTUBE → MP3", ux.fail("Kuch nahi mila, taiyaar ho to /ytm dobara bhejo")))
         return
     globals.start_task(user_id)
     if input.document and (input.document.file_name or "").lower().endswith(".txt"):
@@ -106,13 +107,13 @@ async def ytm_handler(bot: Client, m: Message):
                     links.append(i.split("://", 1))
             os.remove(x)
         except Exception:
-             await m.reply_text("**Invalid file input.**")
+             await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.fail("Galat file input")))
              if os.path.exists(x):
                  os.remove(x)
              globals.finish_task(user_id)
              return
 
-        await editable.edit(f"**•ᴛᴏᴛᴀʟ 🔗 ʟɪɴᴋs ғᴏᴜɴᴅ ᴀʀᴇ --__{len(links)}__--\n•sᴇɴᴅ ғʀᴏᴍ ᴡʜᴇʀᴇ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ...")
+        await editable.edit(ux.card("🎵 YOUTUBE → MP3", f"🔗 Total links: {len(links)}\n👉 Kahan se download karna hai wo number bhejo..."))
         try:
             input0: Message = await bot.listen(editable.chat.id, timeout=20)
             raw_text = (input0.text or "1").strip()
@@ -127,7 +128,7 @@ async def ytm_handler(bot: Client, m: Message):
         count = int(raw_text)
         try:
             if raw_text == "1":
-                playlist_message = await m.reply_text(f"<blockquote><b>⏯️Playlist : {playlist_name}</b></blockquote>")
+                playlist_message = await m.reply_text(ux.card("🎵 YOUTUBE → MP3", f"⏯️ Playlist: {playlist_name}"))
                 await bot.pin_chat_message(m.chat.id, playlist_message.id)
                 message_id = playlist_message.id
                 pinning_message_id = message_id + 1
@@ -147,7 +148,7 @@ async def ytm_handler(bot: Client, m: Message):
         await editable.delete()
         await input.delete(True)
     else:
-        await m.reply_text("**Invalid input. Send either a .txt file or YouTube links set**")
+        await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.fail("Galat input, .txt file ya YouTube links bhejo")))
         globals.finish_task(user_id)
         return
  
@@ -156,7 +157,7 @@ async def ytm_handler(bot: Client, m: Message):
         aria_arg = '--external-downloader aria2c --downloader-args "aria2c: -x 16 -j 16 -k 1M -s 16"' if shutil.which("aria2c") else ""
         for i in range(arg-1, len(links)):  # Iterate over each link
             if globals.is_cancel_requested(user_id):
-                await m.reply_text("🚦**STOPPED**🚦")
+                await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.fail("Stopped")))
                 globals.finish_task(user_id)
                 
                 return
@@ -176,7 +177,7 @@ async def ytm_handler(bot: Client, m: Message):
             name1 = f'{audio_title} {CREDIT}'.strip()
 
             if "youtube.com" in url or "youtu.be" in url:
-                prog = await m.reply_text(f"<i><b>Audio Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>")
+                prog = await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.working(f"{str(count).zfill(3)}) {name1}")))
                 cmd = f'yt-dlp -x --audio-format mp3 {ck_arg} --concurrent-fragments 16 "{url}" -o "{name}.%(ext)s" {aria_arg}'
                 print(f"Running command: {cmd}")
                 proc = await asyncio.create_subprocess_shell(cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -190,41 +191,41 @@ async def ytm_handler(bot: Client, m: Message):
                     await prog.delete(True)
                     print(f"File {name}.mp3 exists, attempting to send...")
                     try:
-                        await bot.send_document(chat_id=m.chat.id, document=f'{name}.mp3', caption=f'**🎵 Title : **[{str(count).zfill(3)}] - {name1}.mp3\n\n🔗**Video link** : {url}\n\n🌟** Extracted By **: {CREDIT}')
+                        await bot.send_document(chat_id=m.chat.id, document=f'{name}.mp3', caption=ux.card("🎵 YOUTUBE → MP3", f'🎵 [{str(count).zfill(3)}] {name1}.mp3\n🔗 {url}\n🌟 Extracted By: {CREDIT}'))
                         os.remove(f'{name}.mp3')
                         count+=1
                     except Exception as e:
-                        await m.reply_text(f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}', disable_web_page_preview=True)
+                        await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.fail(f'Download fail: {str(count).zfill(3)} {name1}') + f'\n🔗 {url}'), disable_web_page_preview=True)
                         count+=1
                 else:
                     await prog.delete(True)
-                    await m.reply_text(f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}', disable_web_page_preview=True)
+                    await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.fail(f'Download fail: {str(count).zfill(3)} {name1}') + f'\n🔗 {url}'), disable_web_page_preview=True)
                     count+=1
                                
     except Exception as e:
-        await m.reply_text(f"<b>Failed Reason:</b>\n<blockquote><b>{str(e)}</b></blockquote>")
+        await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.fail(f"{str(e)}")))
     finally:
         globals.finish_task(user_id)
-        await m.reply_text("<blockquote><b>YouTube Music task finished</b></blockquote>")
+        await m.reply_text(ux.card("🎵 YOUTUBE → MP3", ux.ok("Task complete")))
 
 #========================================================================================================================================================================================================
 async def y2t_handler(bot: Client, message: Message):
     user_id = str(message.from_user.id)
     
     editable = await message.reply_text(
-        f"<blockquote><b>Send YouTube Website/Playlist link for convert in .txt file</b></blockquote>"
+        ux.card("📺 YOUTUBE → TXT", "YouTube website/playlist link bhejo .txt file ke liye")
     )
 
     try:
         input_message: Message = await bot.listen(message.chat.id, timeout=120)
     except asyncio.TimeoutError:
-        await editable.edit_text("⌛ No link received. Send /y2t again when ready.")
+        await editable.edit_text(ux.card("📺 YOUTUBE → TXT", ux.fail("Koi link nahi mila, taiyaar ho to /y2t dobara bhejo")))
         return
     youtube_link = (input_message.text or "").strip()
     await input_message.delete(True)
     await editable.delete(True)
     if "://" not in youtube_link:
-        await message.reply_text("❌ Send a YouTube link (https://...).")
+        await message.reply_text(ux.card("📺 YOUTUBE → TXT", ux.fail("YouTube link bhejo (https://...)")))
         return
 
     # Fetch the YouTube information using yt-dlp with cookies
@@ -250,7 +251,7 @@ async def y2t_handler(bot: Client, message: Message):
                 title = result.get('title', 'youtube_video')
         except yt_dlp.utils.DownloadError as e:
             await message.reply_text(
-                f"<blockquote>{str(e)}</blockquote>"
+                ux.card("📺 YOUTUBE → TXT", ux.fail(f"{str(e)}"))
             )
             return
 
@@ -277,7 +278,7 @@ async def y2t_handler(bot: Client, message: Message):
     # Send the generated text file to the user with a pretty caption
     await message.reply_document(
         document=txt_file,
-        caption=f'<a href="{youtube_link}">__**Click Here to Open Link**__</a>\n<blockquote>{title}.txt</blockquote>\n'
+        caption=ux.card("📺 YOUTUBE → TXT", ux.ok(f"{title}.txt taiyaar hai") + f'\n🔗 <a href="{youtube_link}">Open Link</a>')
     )
 
     # Remove the temporary text file after sending

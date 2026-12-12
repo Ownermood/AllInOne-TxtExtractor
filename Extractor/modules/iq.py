@@ -7,6 +7,7 @@ import server
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from Extractor import app
+from Extractor.core import ux
 from config import PREMIUM_LOGS, join
 
 
@@ -31,20 +32,18 @@ async def login(app, m, all_urls, start_time, bname, batch_id, app_name, price=N
     doc_count = len(re.findall(r'\.(doc|docx|ppt|pptx)', all_text))
     
     # Format according to theme.md
-    caption = (
-        f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-        f"📱 <b>APP:</b> Study IQ\n"
-        f"📚 <b>BATCH:</b> {bname} (ID: {batch_id})\n"
-        f"⏱ <b>EXTRACTION TIME:</b> {int(minutes):02d}:{int(seconds):02d}\n"
-        f"📅 <b>DATE:</b> {local_time.strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
-        f"📊 <b>CONTENT STATS</b>\n"
-        f"├─ 📁 Total Links: {len(all_urls)}\n"
-        f"├─ 🎬 Videos: {video_count}\n"
-        f"├─ 📄 PDFs: {pdf_count}\n"
-        f"├─ 📑 Documents: {doc_count}\n"
-        f"└─ 🔐 Protected: {drm_count}\n\n"
-        f"🚀 <b>Extracted by:</b> @{(await app.get_me()).username}\n\n"
-        f"<code>╾───•𝐏𝐑𝐎 𝐄𝐗𝐓𝐑𝐀𝐂𝐓𝐎𝐑 🫵 •───╼</code>"
+    caption = ux.card(
+        "🎯 STUDY IQ EXTRACTED",
+        f"📱 App: Study IQ\n"
+        f"📚 Batch: {bname} (ID: {batch_id})\n"
+        f"⏱ Time: {int(minutes):02d}:{int(seconds):02d}\n"
+        f"📅 Date: {local_time.strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
+        f"📁 Total: {len(all_urls)}\n"
+        f"🎬 Videos: {video_count}\n"
+        f"📄 PDFs: {pdf_count}\n"
+        f"📑 Docs: {doc_count}\n"
+        f"🔐 Protected: {drm_count}\n\n"
+        f"🚀 Extracted by: @{(await app.get_me()).username}"
     )
     
     async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
@@ -63,15 +62,13 @@ async def handle_iq_logic(app, m):
     try:
         # Initial login message
         editable = await m.reply_text(
-            "🔹 <b>STUDY IQ EXTRACTOR PRO</b> 🔹\n\n"
-            "Send your <b>Phone Number</b> to login\n"
-            "Or directly use your saved <b>Token</b>\n\n"
-            "📱 <b>Phone:</b> <code>10-digit number</code>\n"
-            "🔑 <b>Token:</b> <code>your_saved_token</code>\n\n"
-            "<i>Example:</i>\n"
-            "Phone: <code>9876543210</code>\n"
-            "Token: <code>eyJhbGciOiJ...</code>\n\n"
-            "💡 <i>Use token to login instantly without OTP</i>"
+            ux.card(
+                "🎯 STUDY IQ",
+                "Login ke liye Phone Number bhejo, ya saved Token bhejo.\n\n"
+                "📱 Phone: <code>10-digit number</code>\n"
+                "🔑 Token: <code>your_saved_token</code>\n\n"
+                "👉 Token se bina OTP ke turant login hota hai."
+            )
         )
 
         input1: Message = await app.listen(chat_id=m.chat.id)
@@ -88,15 +85,11 @@ async def handle_iq_logic(app, m):
             if master0['data']:
                 user_id = master0.get('data', {}).get('user_id')
                 await editable.edit_text(
-                    "✅ <b>OTP Sent Successfully</b>\n\n"
-                    f"📱 Phone: <code>{phNum}</code>\n"
-                    "📬 Please check your messages and send the OTP"
+                    ux.card("🎯 STUDY IQ", ux.ok(f"OTP bhej diya <code>{phNum}</code> par") + "\n👉 OTP yahan bhejo")
                 )
             else:
                 await editable.edit_text(
-                    "❌ <b>Login Failed</b>\n\n"
-                    f"Error: {msg}\n\n"
-                    "Please check your number and try again."
+                    ux.card("🎯 STUDY IQ", ux.fail(f"Login fail: {msg}") + "\nNumber check karke dobara try karo")
                 )
                 return
         
@@ -117,16 +110,12 @@ async def handle_iq_logic(app, m):
                 token = master1.get('data', {}).get('api_token')
                 if token:
                     await editable.edit_text(
-                        "✅ <b>Login Successful</b>\n\n"
-                        f"🔑 Your Access Token:\n<code>{token}</code>\n\n"
-                        "<i>Save this token for future logins</i>"
+                        ux.card("🎯 STUDY IQ", ux.ok("Login successful") + f"\n🔑 Token:\n<code>{token}</code>\n👉 Agli baar ke liye save kar lo")
                     )
                     logged_in = True
                 else:
                     await editable.edit_text(
-                        "❌ <b>Login Failed</b>\n\n"
-                        f"Error: {msg}\n\n"
-                        "Please try again with correct OTP."
+                        ux.card("🎯 STUDY IQ", ux.fail(f"Login fail: {msg}") + "\nSahi OTP ke sath dobara try karo")
                     )
                     return
         else:
@@ -143,8 +132,7 @@ async def handle_iq_logic(app, m):
             
             if not json_master2['data']:
                 await editable.edit_text(
-                    "❌ <b>No Batches Found</b>\n\n"
-                    "You don't have any paid or free batches available."
+                    ux.card("🎯 STUDY IQ", ux.fail("Koi batch nahi mila, aapke paas koi paid/free batch nahi hai"))
                 )
                 return
 
@@ -160,16 +148,18 @@ async def handle_iq_logic(app, m):
 
             # Show available batches
             await editable.edit_text(
-                f"✅ <b>Login Successful!</b>\n\n"
-                f"📚 <b>Available Batches:</b>\n\n{batch_text}"
+                ux.card("🎯 STUDY IQ BATCHES", ux.ok("Login successful") + f"\n\n{batch_text}")
             )
 
             # Ask for batch selection
             Batch_ids_str = '&'.join(Batch_ids)
             editable1 = await m.reply_text(
-                "<b>📥 Send the Batch ID to download</b>\n\n"
-                f"<b>💡 For ALL batches:</b> <code>{Batch_ids_str}</code>\n\n"
-                "<i>Supports multiple IDs separated by '&'</i>"
+                ux.card(
+                    "🎯 STUDY IQ",
+                    "👉 Download ke liye Batch ID bhejo\n\n"
+                    f"Sabhi batches ke liye: <code>{Batch_ids_str}</code>\n"
+                    "Multiple IDs '&' se alag karke bhejo"
+                )
             )
 
             input4 = await app.listen(chat_id=m.chat.id)
@@ -185,8 +175,7 @@ async def handle_iq_logic(app, m):
             for batch_id in batch_ids:
                 start_time = datetime.datetime.now()
                 progress_msg = await m.reply_text(
-                    "🔄 <b>Processing Large Batch</b>\n"
-                    f"└─ Initializing batch: <code>{batch_id}</code>"
+                    ux.card("🎯 STUDY IQ", ux.working(f"Batch start kar rahe hain: <code>{batch_id}</code>"))
                 )
 
                 if batch_id:
@@ -194,7 +183,7 @@ async def handle_iq_logic(app, m):
                     bname = master3.get("courseTitle", "").replace(' || ', '').replace('|', '')
                     
                     if not bname:
-                        await progress_msg.edit_text("❌ <b>Invalid batch ID or batch not found</b>")
+                        await progress_msg.edit_text(ux.card("🎯 STUDY IQ", ux.fail("Galat batch ID ya batch nahi mila")))
                         continue
 
                     all_urls = []
@@ -204,7 +193,7 @@ async def handle_iq_logic(app, m):
                     for t_id in content_id:
                         topicname = next((x.get('name') for x in master3['data'] if x.get('contentId') == int(t_id)), None)
                         try:
-                            await progress_msg.edit(f"(ðŸ‘‰ï¾Ÿãƒ®ï¾Ÿ)ðŸ‘‰**Url writing in process -** `{topicname}`")
+                            await progress_msg.edit(ux.card("🎯 STUDY IQ", ux.working(f"Likh rahe hain: {topicname}")))
                         except Exception as e:
                             print(f"Error occurred while editing topic name: {e}")
 
@@ -261,18 +250,16 @@ async def handle_iq_logic(app, m):
                                                     url = url_data['url']
                                                     cc = f"[Notes] - {name}: {url}"    
                                                     all_urls.append(cc)
-                    await progress_msg.edit('**URL Writing Successfull**')
+                    await progress_msg.edit(ux.card("🎯 STUDY IQ", ux.ok("Links likh diye")))
                     await progress_msg.delete()
                     if all_urls:
                         await login(app, m, all_urls, start_time, bname, batch_id, app_name="Study IQ", price=None, start_date=None, imageUrl=None)
                     else:
-                        await progress_msg.edit("**No URLs found**")
+                        await progress_msg.edit(ux.card("🎯 STUDY IQ", ux.fail("Koi URL nahi mila")))
 
     except Exception as e:
         await m.reply_text(
-            "❌ <b>An error occurred</b>\n\n"
-            f"Error details: <code>{str(e)}</code>\n\n"
-            "Please try again or contact support."
+            ux.card("🎯 STUDY IQ", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
         )
 
 
