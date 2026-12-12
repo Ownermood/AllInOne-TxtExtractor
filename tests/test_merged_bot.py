@@ -762,6 +762,32 @@ class TestCompatAndDatabase(unittest.TestCase):
             "Batch: Physics Full Course 2026 (JEE)",
         )
 
+    def test_premium_gate_enforces_owner_sudo_and_expiry(self):
+        import datetime as _dt
+        import config
+        from Extractor.core import func
+        from Extractor.core.mongo import plans_db
+
+        async def _run():
+            self.assertTrue(await func.is_premium_active(config.OWNER_ID))
+            if config.SUDO_USERS:
+                self.assertTrue(await func.is_premium_active(config.SUDO_USERS[0]))
+            self.assertFalse(await func.is_premium_active(99991))
+            await plans_db.add_premium(99992, _dt.datetime.now() + _dt.timedelta(days=3))
+            self.assertTrue(await func.is_premium_active(99992))
+            await plans_db.add_premium(99993, _dt.datetime.now() - _dt.timedelta(days=1))
+            self.assertFalse(await func.is_premium_active(99993))
+            await plans_db.remove_premium(99992)
+            await plans_db.remove_premium(99993)
+
+        asyncio.run(_run())
+
+    def test_download_handler_is_premium_gated(self):
+        with open("Extractor/modules/uploader_hub.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("is_premium_active", src)
+        self.assertIn("PREMIUM REQUIRED", src)
+
     def test_mongo_in_memory_fallback(self):
         from Extractor.core.mongo import plans_db, usersdb
 

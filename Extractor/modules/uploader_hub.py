@@ -629,6 +629,30 @@ async def call_drm_handler(bot: Client, m: Message):
         if not (t.startswith("http://") or t.startswith("https://") or "://" in t):
             return
 
+    # Premium gate: only owner / sudo / active-premium users may run downloads.
+    user_id = m.from_user.id if m.from_user else 0
+    try:
+        from Extractor.core.func import is_premium_active
+        allowed = await is_premium_active(user_id)
+    except Exception:
+        allowed = False
+    if not allowed:
+        try:
+            from Extractor.core import ux
+            await m.reply_text(
+                ux.card(
+                    "🔒 PREMIUM REQUIRED",
+                    "Downloading is available to premium members only.\n"
+                    "Send /myplan to check your plan, or contact the owner for access.\n"
+                    f"{ux.credit_link()}"
+                )
+            )
+        except Exception:
+            await m.reply_text(
+                "🔒 Downloading is available to premium members only. Contact the owner for access."
+            )
+        return
+
     try:
         LOGGER.info("Starting DRM uploader for chat=%s (%s)", m.chat.id, "txt-doc" if m.document else "direct-url")
         from drm_handler import drm_handler

@@ -5,7 +5,37 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
 from Extractor.core import script
-from Extractor.core.mongo.plans_db import premium_users
+from Extractor.core.mongo.plans_db import premium_users, check_premium
+
+
+async def is_premium_active(user_id):
+    """True for owner/sudo, or a user whose premium plan has not expired.
+
+    Reuses the existing plans_db model (expire_date set by /add_premium). Unlike
+    chk_user it enforces the expiry date, so lapsed plans no longer count.
+    """
+    if (
+        user_id == config.OWNER_ID
+        or user_id == getattr(config, "OWNER_ID2", 0)
+        or user_id in config.SUDO_USERS
+    ):
+        return True
+    try:
+        data = await check_premium(user_id)
+    except Exception:
+        return False
+    if not data:
+        return False
+    expire = data.get("expire_date")
+    if expire is None:
+        return False
+    try:
+        from datetime import datetime as _dt
+        now = _dt.now(expire.tzinfo) if getattr(expire, "tzinfo", None) else _dt.now()
+        return expire > now
+    except Exception:
+        # Malformed/unknown date: don't lock out a user who has a plan on record.
+        return True
 
 
 async def chk_user(query, user_id):
