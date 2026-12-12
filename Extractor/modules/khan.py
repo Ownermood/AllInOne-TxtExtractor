@@ -255,7 +255,7 @@ async def extract_content(app, message, headers, batch, progress_msg):
             f"📄 PDFs: {pdf_count}\n"
             f"📦 Others: {other_count}\n"
             f"📚 Topics: {len(topic_wise_content)}\n\n"
-            f"🚀 Extracted by: @{(await app.get_me()).username}\n"
+            f"🚀 Extracted by: {ux.credit()}\n"
             f"{BOT_TEXT}"
         )
         

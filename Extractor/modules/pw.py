@@ -476,7 +476,9 @@ async def pw_login(app, message):
             f"🎯 Batch: {batch_name}\n"
             f"✳️ Batch ID: `{target_id}`\n"
             f"🌐 Join: {join}\n"
-            f"❄️ Date: {time_new}",
+            f"❄️ Date: {time_new}\n"
+            f"{ux.LINE}\n"
+            f"🚀 Extracted by: {ux.credit()}",
         )
 
         await app.send_document(chat_id=message.chat.id, document=filename, caption=caption)

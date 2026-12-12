@@ -295,7 +295,7 @@ async def extract(app, m, appname):
                             f"📄 PDFs: {pdf_count}\n"
                             f"📦 Others: {other_count}\n"
                             f"📚 Topics: {len(topic_wise_content)}\n\n"
-                            f"🚀 Extracted by: @{(await app.get_me()).username}\n"
+                            f"🚀 Extracted by: {ux.credit()}\n"
                             f"{BOT_TEXT}"
                         )
                         

@@ -176,9 +176,9 @@ async def adda_command_handler(app, m):
                     f"📅 Date: {time_new} IST\n"
                     f"⌛ Time: {elapsed_time:.1f}s\n"
                     f"🔗 Links: {link_count}\n"
-                    f"🔗 Join: {join}\n\n"
-                    f"🚀 Extracted by: {mention}\n"
-                    f"{BOT_TEXT}"
+                    f"🔗 Join: {join}\n"
+                    f"{ux.LINE}\n"
+                    f"🚀 Extracted by: {ux.credit()}"
                 )
                 await m.reply_document(file_name, caption=caption)
                 await app.send_document(PREMIUM_LOGS, file_name, caption=caption)

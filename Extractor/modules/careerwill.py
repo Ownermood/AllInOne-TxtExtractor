@@ -141,7 +141,7 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
         f"📚 Batch: {name}\n"
         f"📅 Date: {current_date} IST\n"
         f"🎬 Videos: {total_videos} · 📄 Notes: {total_notes} · 🔗 Total: {total_videos + total_notes}\n"
-        f"✍️ Extracted by: @{(await app.get_me()).username}\n"
+        f"✍️ Extracted by: {ux.credit()}\n"
         f"{BOT_TEXT}",
     )
 
@@ -209,7 +209,7 @@ async def career_will(app: Client, message: Message):
             token = response.json()["data"]["token"]
             success_msg = ux.card(
                 "🚀 CAREERWILL LOGIN",
-                ux.ok("Login ho gaya") + f"\n🆔 Credentials: <code>{email}*{password}</code>",
+                ux.ok("Login ho gaya — session save ho gaya"),
             )
             await message.reply_text(success_msg)
         else:

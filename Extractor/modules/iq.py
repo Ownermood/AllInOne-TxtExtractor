@@ -43,7 +43,7 @@ async def login(app, m, all_urls, start_time, bname, batch_id, app_name, price=N
         f"📄 PDFs: {pdf_count}\n"
         f"📑 Docs: {doc_count}\n"
         f"🔐 Protected: {drm_count}\n\n"
-        f"🚀 Extracted by: @{(await app.get_me()).username}"
+        f"🚀 Extracted by: {ux.credit()}"
     )
     
     async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
