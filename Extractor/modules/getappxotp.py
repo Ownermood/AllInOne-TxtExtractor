@@ -9,13 +9,17 @@ log_channel = CHANNEL_ID
 
 @app.on_message(filters.command(["appxotp"]))
 async def send_otpp(app, message):
-    api = await app.ask(message.chat.id, text="SEND APPX API\n\n✅ Example:\ntcsexamzoneapi.classx.co.in")
-    api_txt = api.text
-    name = api_txt.split('.')[0].replace("api", "") if api else api_txt.split('.')[0]
-    if "api" in api_txt:
-        await send_otp(app, message, api_txt, name)
+    api = await app.ask(message.chat.id, text="SEND APPX API / WEBSITE / NAME\n\n✅ Example:\ntcsexamzoneapi.classx.co.in\nhttps://12minutestoclat.com/")
+    raw = (api.text or "").strip() if api else ""
+    from Extractor.core.appx_resolver import resolve_appx
+    status, rapi, rname, _cands = resolve_appx(raw)
+    if status == "ok":
+        await send_otp(app, message, rapi, rname)
+    elif "api" in raw:
+        name = raw.split('.')[0].replace("api", "") or "AppX"
+        await send_otp(app, message, raw, name)
     else:
-        await app.send_message(message.chat.id, "INVALID INPUT IF YOU DONT KNOW API GO TO FIND API OPTION")
+        await app.send_message(message.chat.id, "❌ AppX app nahi mila. Website, API host, ya app ka naam bhejo — ya /getapi se list me dhoondo.")
         
 async def send_otp(app, message, api, name):
     api_base = api if api.startswith(("http://", "https://")) else f"https://{api}"

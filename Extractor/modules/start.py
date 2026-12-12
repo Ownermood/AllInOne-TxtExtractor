@@ -259,8 +259,8 @@ EXTRACTORS_HUB_KB = InlineKeyboardMarkup([
 
 POPULAR_APPS_KB = InlineKeyboardMarkup([
     [
-        InlineKeyboardButton("🔮 AppX (v1–v4)", callback_data="menu_appx_"),
-        InlineKeyboardButton("📲 AppX OTP", callback_data="appxotp_"),
+        InlineKeyboardButton("🔮 AppX", callback_data="appxone_"),
+        InlineKeyboardButton("📓 AppX List", callback_data="appxlist"),
     ],
     [
         InlineKeyboardButton("🎯 ClassPlus", callback_data="classplus_"),
@@ -652,6 +652,59 @@ _MENU_ROUTES = {
 }
 
 
+async def _appx_one_flow(client: Client, msg):
+    """Unified AppX entry: accept website URL / API host / app name,
+    auto-resolve to the correct API host, then run the v3 engine (which
+    handles ID+Password / OTP / Token login, both course endpoints,
+    session cache and 429 backoff)."""
+    from Extractor.core.appx_resolver import resolve_appx
+    ask = await client.ask(
+        msg.chat.id,
+        text=(
+            "🔮 **APPX EXTRACTOR**\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "Send **anything** — main khud samajh lunga:\n\n"
+            "• 🌐 Website — `https://12minutestoclat.com/`\n"
+            "• 🔗 API host — `yesofficerapi.classx.co.in`\n"
+            "• 🔤 App name — `12 minutes to clat`\n\n"
+            "⏳ 60s · /cancel to stop"
+        ),
+    )
+    raw = (ask.text or "").strip() if ask else ""
+    status, api, name, cands = resolve_appx(raw)
+    if status == "ok":
+        await msg.reply_text(f"✅ **App found:** {name}\n`{api}`")
+        from Extractor.modules.appex_v3 import appex_v3_txt
+        await appex_v3_txt(client, msg, api, name)
+    elif status == "many":
+        rows, row = [], []
+        for idx, nm, _ap in cands:
+            row.append(InlineKeyboardButton(f"👑 {nm}", callback_data=f"appidx_{idx}"))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        rows.append([InlineKeyboardButton("📓 Full A–Z List", callback_data="appxlist")])
+        await msg.reply_text(
+            f"🔎 **{len(cands)} apps match** — kaunsa chahiye?",
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+    else:
+        await msg.reply_text(
+            "❌ **AppX app nahi mila.**\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "Ye bhejo:\n"
+            "• App ki website — `https://yoursite.com/`\n"
+            "• Ya API host — `nameapi.classx.co.in`\n"
+            "• Ya app ka naam\n\n"
+            "Ya 📓 list me se app chuno.",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("📓 AppX A–Z List", callback_data="appxlist")]]
+            ),
+        )
+
+
 @app.on_callback_query(~filters.regex(_EXTERNAL_CB_PATTERN))
 async def handle_callback(client: Client, query: CallbackQuery):
     try:
@@ -713,26 +766,25 @@ async def _dispatch_callback(client: Client, query: CallbackQuery):
     await _safe_answer(query)
 
     # 4. Popular App Extractors (Page 1)
-    if data == "appx_":
-        from Extractor.modules.appex_v4 import appex_v4_txt
-        await appex_v4_txt(client, msg)
+    if data in ("appxone_", "appx_", "appxotp_"):
+        await _appx_one_flow(client, msg)
     elif data == "v1_":
         from Extractor.modules.appex_v1 import api_v1
         user = await client.get_users(uid)
         await api_v1(client, msg, user)
     elif data in ("v2_", "v3_", "v4_"):
-        api_msg = await client.ask(msg.chat.id, text="**SEND APPX API HOST**\nExample: `tcsexamzoneapi.classx.co.in`")
-        api_txt = (api_msg.text or "").strip()
-        name = api_txt.split(".")[0].replace("api", "") or "AppX"
+        from Extractor.core.appx_resolver import resolve_appx
+        api_msg = await client.ask(msg.chat.id, text="**SEND APPX API / WEBSITE / NAME**\nExample: `tcsexamzoneapi.classx.co.in`")
+        raw = (api_msg.text or "").strip()
+        st, rapi, rname, _ = resolve_appx(raw)
+        api_txt = rapi if st == "ok" else raw
+        name = rname if st == "ok" else (api_txt.split(".")[0].replace("api", "") or "AppX")
         if data == "v3_":
             from Extractor.modules.appex_v3 import appex_v3_txt
             await appex_v3_txt(client, msg, api_txt, name)
         else:
             from Extractor.modules.appex_v2 import appex_v2_txt
             await appex_v2_txt(client, msg, api_txt, name)
-    elif data == "appxotp_":
-        from Extractor.modules.getappxotp import send_otpp
-        await send_otpp(client, msg)
     elif data == "classplus_":
         from Extractor.modules.classplus import classplus_txt
         await classplus_txt(client, msg)

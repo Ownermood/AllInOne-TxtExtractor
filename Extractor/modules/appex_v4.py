@@ -181,13 +181,17 @@ THREADPOOL = ThreadPoolExecutor(max_workers=1000)
 
 async def appex_v4_txt(app, message):
     THREADPOOL = ThreadPoolExecutor(max_workers=1000)
-    api = await app.ask(message.chat.id, text="**SEND APPX API Without https://\n\n✅ Example:\ntcsexamzoneapi.classx.co.in**")
-    api_txt = api.text
-    name = api_txt.split('.')[0].replace("api", "") if api else api_txt.split('.')[0]
-    if "api" in api_txt:
-        await appex_v5_txt(app, message, api_txt, name)
+    api = await app.ask(message.chat.id, text="**SEND APPX API / WEBSITE / NAME**\n\n✅ Example:\ntcsexamzoneapi.classx.co.in\nhttps://12minutestoclat.com/\n12 minutes to clat**")
+    raw = (api.text or "").strip() if api else ""
+    from Extractor.core.appx_resolver import resolve_appx
+    status, rapi, rname, _cands = resolve_appx(raw)
+    if status == "ok":
+        await appex_v5_txt(app, message, rapi, rname)
+    elif "api" in raw:
+        name = raw.split('.')[0].replace("api", "") or "AppX"
+        await appex_v5_txt(app, message, raw, name)
     else:
-        await app.send_message(message.chat.id, "INVALID INPUT IF YOU DONT KNOW API GO TO FIND API OPTION")
+        await app.send_message(message.chat.id, "❌ AppX app nahi mila. Website, API host, ya app ka naam bhejo — ya /getapi se list me dhoondo.")
         
 async def appex_v5_txt(app, message, api, name):
    
