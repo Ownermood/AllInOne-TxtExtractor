@@ -422,6 +422,9 @@ def _dashboard_kb(sec_names: list[str], sec_map: dict[str, list[dict[str, Any]]]
         InlineKeyboardButton("📄 Export TXT", callback_data="og_export_txt"),
     ])
     rows.append([
+        InlineKeyboardButton("📄 All PDF", callback_data="og_export_pdf_txt"),
+    ])
+    rows.append([
         InlineKeyboardButton("🔄 Refresh", callback_data="og_refresh_dash"),
         InlineKeyboardButton("🔙 Back to Batches", callback_data="og_batches"),
     ])

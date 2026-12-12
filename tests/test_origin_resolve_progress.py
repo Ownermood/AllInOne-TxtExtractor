@@ -117,5 +117,45 @@ class ExportHandlerWiring(unittest.TestCase):
         self.assertIn("if d != _last_shown:", HANDLER)
 
 
+def _handler_block(name: str) -> str:
+    """Source of a single `if data == "<name>":` branch up to the next og_ branch."""
+    start = HANDLER.index(f'if data == "{name}":')
+    rest = HANDLER[start + 1:]
+    nxt = []
+    for marker in ('\n        if data == "og_', '\n        if data.startswith("og_'):
+        i = rest.find(marker)
+        if i != -1:
+            nxt.append(i)
+    end = (start + 1 + min(nxt)) if nxt else len(HANDLER)
+    return HANDLER[start:end]
+
+
+class TimeoutMessageIsolation(unittest.TestCase):
+    """The big-batch export cannot raise 'Video tool timed out' — that message belongs
+    only to the Video Tool's 120s input-wait (og_tool_video), which is unrelated to the
+    batch resolve. No overall/wrapper timeout wraps the resolve, so a 739-link batch
+    (however slow) can never trigger it."""
+
+    def test_export_block_has_no_input_wait_or_wrapper_timeout(self):
+        block = _handler_block("og_export_txt")
+        self.assertNotIn("client.ask", block)
+        self.assertNotIn("bot.ask", block)
+        self.assertNotIn("wait_for", block)
+        self.assertNotIn("timed out", block)
+
+    def test_timeout_message_only_in_video_tool_input_wait(self):
+        # the string exists exactly once, inside og_tool_video, guarded by asyncio.TimeoutError
+        self.assertEqual(HANDLER.count("Video tool timed out"), 1)
+        video_block = _handler_block("og_tool_video")
+        self.assertIn("Video tool timed out", video_block)
+        self.assertIn("except asyncio.TimeoutError:", video_block)
+        self.assertIn("client.ask", video_block)  # it comes from the user-input wait
+
+    def test_resolve_has_no_overall_timeout_wrapper(self):
+        # resolve is awaited directly / via create_task, never wrapped in asyncio.wait_for
+        self.assertNotIn("wait_for(asyncio.to_thread(oc.resolve_stream_urls_batch", HANDLER)
+        self.assertNotIn("wait_for(resolve_task", HANDLER)
+
+
 if __name__ == "__main__":
     unittest.main()
