@@ -361,6 +361,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
     token = ""
     raw_text = ""
     courses: list = []
+    auto_logged = False
 
     # 1. Try reusing saved login session first (uses cached course list to avoid HTTP 429!)
     saved = _get_saved_session(message.chat.id, api_base)
@@ -379,10 +380,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
         if isinstance(cached_courses, list) and cached_courses and saved_age < 1800:
             courses = cached_courses
             userid, token, hdr1 = s_uid, s_token, s_hdr
-            await message.reply_text(
-                f"✅ **Instant Auto-Login ({app_name})** (`User ID: {userid}`)\n"
-                "_(Cached batches loaded instantly — send `/logout` anytime to switch account)_"
-            )
+            auto_logged = True
         else:
             # Refresh course list. On HTTP 429 auto-wait (non-blocking) and
             # retry the SAME fetch with growing backoff — the user never has to
@@ -415,10 +413,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             if courses:
                 userid, token, hdr1 = s_uid, s_token, s_hdr
                 _save_appx_session(message.chat.id, api_base, userid, token, app_name, courses=courses)
-                await message.reply_text(
-                    f"✅ **Auto-Logged In ({app_name})** using saved session (`User ID: {userid}`)\n"
-                    "_(Send `/logout` anytime to switch account)_"
-                )
+                auto_logged = True
             elif "429" in (_err or ""):
                 return await message.reply_text(
                     f"⏳ **{app_name}** abhi kaafi busy hai (HTTP 429). Maine kai baar khud try kiya.\n"
@@ -633,73 +628,67 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
     FFF = "\n\n".join(sections) if sections else "No batches found."
 
     dl = f"𝗔𝗽𝗽𝘅 𝗟𝗼𝗴𝗶𝗻 𝗦𝘂𝗰𝗲𝘀𝘀✅ for {app_name}\n{api_base}\n\n`{token}`\n\n{FFF}"
+    # Full detail goes to the private logs channel only (inline if short).
     if len(FFF) <= 3500:
-        await app.send_message(PREMIUM_LOGS, dl)
-        await message.reply_text(
-            f"✅ **{app_name}** — Total `{len(valid_ids)}` "
-            f"(💳 Paid: `{len(paid_ids)}` | 🆓 Free: `{len(free_ids)}`)\n\n{FFF}"
+        try:
+            await app.send_message(PREMIUM_LOGS, dl)
+        except Exception:
+            pass
+
+    # User-facing: one compact card; the full batch list lives in the .txt only.
+    _login_line = (ux.ok("Auto-login ho gaya (saved session)") + "\n") if auto_logged else ""
+    _list_caption = ux.card(
+        f"🎯 {app_name.upper()}",
+        _login_line
+        + f"📚 Total {len(valid_ids)} · 💳 Paid {len(paid_ids)} · 🆓 Free {len(free_ids)}\n"
+        + ux.info("Course ID bhejo, ya: paid / free / all")
+    )
+    plain_FFF = FFF.replace("**", "").replace("`", "")
+    file_path = f"{app_name}_batches.txt"
+    with open(file_path, "w", encoding="utf-8") as file:
+        file.write(
+            f"Appx Login Success for {app_name}\n"
+            f"Purchased/Paid: {len(paid_ids)} | Free/Without-Purchase: {len(free_ids)}\n\n"
+            f"Token: {token}\n\n{plain_FFF}"
         )
-    else:
-        plain_FFF = FFF.replace("**", "").replace("`", "")
-        file_path = f"{app_name}_batches.txt"
-        with open(file_path, "w", encoding="utf-8") as file:
-            file.write(
-                f"Appx Login Success for {app_name}\n"
-                f"Purchased/Paid: {len(paid_ids)} | Free/Without-Purchase: {len(free_ids)}\n\n"
-                f"Token: {token}\n\n{plain_FFF}"
-            )
-        await app.send_document(
-            message.chat.id,
-            document=file_path,
-            caption=(
-                f"✅ **{app_name}** — Total `{len(valid_ids)}` batches\n"
-                f"• 💳 Purchased/Paid: `{len(paid_ids)}`\n"
-                f"• 🆓 Free/Without-Purchase: `{len(free_ids)}`\n\n"
-                "Open this file to see Purchased & Free batches separated cleanly!"
-            ),
-        )
-        await app.send_document(PREMIUM_LOGS, document=file_path, caption="Too many batches.")
+    try:
+        await app.send_document(message.chat.id, document=file_path, caption=_list_caption)
+        if len(FFF) > 3500:
+            await app.send_document(PREMIUM_LOGS, document=file_path, caption="Batches.")
+    except Exception:
+        await message.reply_text(_list_caption)
+    finally:
         try:
             os.remove(file_path)
         except OSError:
             pass
 
     # 4. Continuous Multi-Batch Extraction Loop (extract as many TXTs as needed on ONE login!)
-    paid_preview = "&".join(paid_ids)
-    if paid_ids and len(paid_preview) <= 1200:
-        preview_block = f"💳 **Purchased IDs:** `{paid_preview}`"
-    else:
-        preview_block = f"💳 Paid: `{len(paid_ids)}` | 🆓 Free: `{len(free_ids)}`"
-
     first_round = True
     while True:
         if first_round:
-            prompt_text = (
-                "📥 **Send Course ID(s) to extract `.txt`**\n"
-                "• Specific IDs: `123` or `123&456`\n"
-                "• Shortcuts: `paid` (purchased only) | `free` (without-purchase only) | `all`\n"
-                "• `/done` to finish | `/logout` to clear saved login\n\n"
-                f"{preview_block}"
+            prompt_text = ux.card(
+                f"🎯 {app_name.upper()}",
+                "📥 Course ID bhejo extract karne ke liye:\n"
+                "• ID: `123` ya `123&456`\n"
+                "• Ya: `paid` / `free` / `all`\n"
+                + ux.info("/done khatam · /logout account change")
             )
             first_round = False
         else:
-            prompt_text = (
-                "🔁 **Want another `.txt` from this account?**\n"
-                "• Send ID(s): `123` / `123&456` / `paid` / `free` / `all`\n"
-                "• Send `/done` to finish | `/logout` to switch account"
-            )
+            prompt_text = ux.info("Aur ID bhejo (`123` / `paid` / `free` / `all`) · /done khatam · /logout account change")
 
         input2 = await app.ask(message.chat.id, prompt_text)
         choice = (input2.text or "").strip()
         lower_choice = choice.lower()
 
         if lower_choice in ("/done", "done", "/cancel", "cancel", "exit", "stop"):
-            await message.reply_text("✅ **Session saved!** Next time you open this app, it will auto-login without OTP.")
+            await message.reply_text(ux.ok("Session saved. Agli baar auto-login ho jayega, OTP nahi lagega."))
             return
 
         if lower_choice in ("/logout", "logout"):
             _clear_appx_session(message.chat.id, api_base)
-            await message.reply_text("🔓 **Logged out!** Saved session cleared for this app.")
+            await message.reply_text(ux.ok("Logout ho gaya. Saved session clear kar di."))
             return
 
         if lower_choice == "all":
@@ -722,7 +711,9 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             continue
 
         total_n = len(batch_ids)
-        panel = await message.reply_text(f"📚 Total: {total_n} batch(es)\n⏳ Shuru ho raha hai...")
+        panel = await message.reply_text(
+            ux.card("🎯 EXTRACTING", f"📦 Total {total_n}\n" + ux.working("Shuru ho raha hai..."))
+        )
         done_n = 0
         skip_n = 0
         fail_n = 0
@@ -731,12 +722,12 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
         async def _panel_update(idx, name):
             # Single live progress panel (one message, edited in place).
             try:
-                await panel.edit_text(
-                    f"📚 Total: {total_n} batch(es)\n"
-                    f"⏳ {idx}/{total_n} → {name}\n"
-                    f"✅ Done: {done_n}   ⏭ Skipped: {skip_n}   ❌ Fail: {fail_n}\n"
-                    f"/stop se kabhi bhi rok sakte ho"
-                )
+                await panel.edit_text(ux.card(
+                    "🎯 EXTRACTING",
+                    f"📦 {name}\n"
+                    f"⏳ {idx}/{total_n} · ✅ {done_n} · ⏭ {skip_n} · ❌ {fail_n}\n"
+                    + ux.info("/stop se kabhi bhi rok sakte ho")
+                ))
             except Exception:
                 pass
 
@@ -863,13 +854,11 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
 
                 elapsed_time = time.time() - start_time
                 caption = ux.card(
-                    "🎯 BATCH EXTRACTED",
-                    f"📱 App: {app_name}\n"
-                    f"📚 Batch: {raw_text2}_{txtn}\n"
-                    f"🌟 Thumbnail: {cp}\n\n"
-                    f"🌐 Join: {join}\n"
-                    f"⌛ Time: {elapsed_time:.1f}s\n"
-                    f"❄️ Date: {time_new}"
+                    "🎯 COURSE EXTRACTED",
+                    f"📚 {txtn} · {app_name}\n"
+                    f"⌛ {elapsed_time:.1f}s · ❄️ {time_new}\n"
+                    + ux.LINE + "\n"
+                    f"🚀 Extracted by {ux.credit()}"
                 )
 
                 try:
@@ -901,7 +890,14 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
         except Exception:
             pass
 
-        _summary = f"✅ {done_n} done · ⏭ {skip_n} skip · ❌ {fail_n} fail"
+        _summary = ux.card(
+            "🎯 COURSE EXTRACTED",
+            f"{app_name}\n"
+            f"✅ {done_n} done · ⏭ {skip_n} skip · ❌ {fail_n} fail\n"
+            + ux.LINE + "\n"
+            f"🚀 Extracted by {ux.credit()}\n"
+            + ux.info("Aur ID bhejo · /done khatam · /logout account")
+        )
         if extracted_list:
             _blf = f"batch_list_{message.chat.id}.txt"
             try:
