@@ -13,6 +13,7 @@ from pyrogram import filters
 from pyrogram.types import Message
 from config import CHANNEL_ID,THUMB_URL,BOT_TEXT
 from Extractor import app
+from Extractor.core import ux
 
 try:
     from Extractor.modules.txt_archive import archive_txt as _archive_txt
@@ -79,14 +80,12 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
             eta_str = f"{int(eta//60)}m {int(eta%60)}s"
 
             # Update progress message
-            progress_msg = (
-                "🔄 <b>Processing Large Batch</b>\n"
-                f"├─ Subject: {current_topic}/{total_topics}\n"
-                f"├─ Name: <code>{current_topic_name}</code>\n"
-                f"├─ Topics: {current_topic}/{total_topics}\n"
-                f"├─ Links: {total_videos + total_notes}\n"
-                f"├─ Time: {elapsed_str}\n"
-                f"└─ ETA: {eta_str}"
+            progress_msg = ux.card(
+                "🚀 CAREERWILL",
+                ux.working(f"Extract ho raha: {current_topic}/{total_topics}") + "\n"
+                f"📘 Topic: <code>{current_topic_name}</code>\n"
+                f"🔗 Links: {total_videos + total_notes}\n"
+                f"⏱ Time: {elapsed_str} · ETA: {eta_str}",
             )
             await prog.edit_text(progress_msg)
 
@@ -127,11 +126,7 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
                             total_notes += 1
 
         except Exception as e:
-            error_msg = (
-                "❌ <b>An error occurred during extraction</b>\n\n"
-                f"Error details: <code>{str(e)}</code>\n\n"
-                "Please try again or contact support."
-            )
+            error_msg = ux.card("🚀 CAREERWILL", ux.fail(f"Extraction me gadbad\nReason: <code>{str(e)}</code>"))
             await message.reply(error_msg)
 
     file_name = f"{name.replace('/', '')}.txt"
@@ -141,17 +136,13 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
     import datetime
     current_date = datetime.datetime.now().strftime("%Y-%m-%d")
     
-    caption = (
-        "🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-        "📱 <b>APP:</b> CareerWill\n"
-        f"📚 <b>BATCH:</b> {name}\n"
-        f"📅 <b>DATE:</b> {current_date} IST\n\n"
-        "📊 <b>CONTENT STATS</b>\n"
-        f"├─ 🎬 Videos: {total_videos}\n"
-        f"├─ 📄 PDFs/Notes: {total_notes}\n"
-        f"└─ 📦 Total Links: {total_videos + total_notes}\n\n"
-        f"🚀 <b>Extracted by:</b> @{(await app.get_me()).username}\n\n"
-        f"<code>╾───• {BOT_TEXT} •───╼</code>"
+    caption = ux.card(
+        "🚀 CAREERWILL",
+        f"📚 Batch: {name}\n"
+        f"📅 Date: {current_date} IST\n"
+        f"🎬 Videos: {total_videos} · 📄 Notes: {total_notes} · 🔗 Total: {total_videos + total_notes}\n"
+        f"✍️ Extracted by: @{(await app.get_me()).username}\n"
+        f"{BOT_TEXT}",
     )
 
     try:
@@ -182,12 +173,12 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
 @app.on_message(filters.command("cw") & filters.private)
 async def career_will(app: Client, message: Message):
     try:
-        welcome_msg = (
-            "🔹 <b>CAREERWILL EXTRACTOR</b> 🔹\n\n"
-            "Send <b>ID & Password</b> in this format: <code>ID*Password</code>\n\n"
-            "<b>Example:</b>\n"
-            "- ID*Pass: <code>6969696969*password123</code>\n"
-            "- Token: <code>eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...</code>"
+        welcome_msg = ux.card(
+            "🚀 CAREERWILL LOGIN",
+            "ID aur Password is format me bhejo: <code>ID*Password</code>\n\n"
+            "<b>Example</b>\n"
+            "• ID*Pass: <code>6969696969*password123</code>\n"
+            "• Token: <code>eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...</code>",
         )
         input1 = await app.ask(message.chat.id, welcome_msg)
         raw_text = input1.text.strip()
@@ -216,9 +207,9 @@ async def career_will(app: Client, message: Message):
             login_url = "https://elearn.crwilladmin.com/api/v9/login-other"
             response = requests.post(login_url, headers=headers, json=data)
             token = response.json()["data"]["token"]
-            success_msg = (
-                "✅ <b>CareerWill Login Successful</b>\n\n"
-                f"🆔 <b>Credentials:</b> <code>{email}*{password}</code>"
+            success_msg = ux.card(
+                "🚀 CAREERWILL LOGIN",
+                ux.ok("Login ho gaya") + f"\n🆔 Credentials: <code>{email}*{password}</code>",
             )
             await message.reply_text(success_msg)
         else:
@@ -241,12 +232,12 @@ async def career_will(app: Client, message: Message):
         response = requests.get(batch_url, headers=headers)
         
         batches = response.json()["data"]["batchData"]
-        msg = "📚 <b>Available Batches</b>\n\n"
+        batch_lines = ""
         for b in batches:
-            msg += f"<code>{b['id']}</code> - <b>{b['batchName']}</b>\n"
+            batch_lines += f"<code>{b['id']}</code> — <b>{b['batchName']}</b>\n"
 
-        await message.reply_text(msg)
-        input2 = await app.ask(message.chat.id, "<b>Send the Batch ID to download:</b>")
+        await message.reply_text(ux.card("🚀 CAREERWILL — BATCHES", batch_lines + "\n" + ux.info("Download ke liye Batch ID bhejo")))
+        input2 = await app.ask(message.chat.id, ux.info("Batch ID yahan bhejo"))
         raw_text2 = input2.text.strip()
 
         # Fetch Topics
@@ -256,32 +247,25 @@ async def career_will(app: Client, message: Message):
         batch_name = topic_data["batch_detail"]["name"]
         id_list = ""
 
-        topic_list = "📑 <b>Available Topics</b>\n\n"
+        topic_lines = ""
         for topic in topics:
-            topic_list += f"<code>{topic['id']}</code> - <b>{topic['topicName']}</b>\n"
+            topic_lines += f"<code>{topic['id']}</code> — <b>{topic['topicName']}</b>\n"
             id_list += f"{topic['id']}&"
 
-        await message.reply_text(topic_list)
-        input3 = await app.ask(message.chat.id, 
-            "📝 <b>Send topic IDs to download</b>\n\n"
-            f"Format: <code>1&2&3</code>\n"
-            f"All Topics: <code>{id_list}</code>"
-        )
+        await message.reply_text(ux.card("🚀 CAREERWILL — TOPICS", topic_lines))
+        input3 = await app.ask(message.chat.id, ux.card(
+            "🚀 CAREERWILL — TOPICS",
+            "Download ke liye topic IDs bhejo.\n"
+            "Format: <code>1&2&3</code>\n"
+            f"Saare topics: <code>{id_list}</code>",
+        ))
         raw_text3 = input3.text.strip()
 
-        prog = await message.reply(
-            "🔄 <b>Processing Content</b>\n\n"
-            "├─ Status: Extracting content\n"
-            "└─ Please wait..."
-        )
+        prog = await message.reply(ux.card("🚀 CAREERWILL", ux.working("Content extract kar raha hoon…")))
         threading.Thread(target=lambda: asyncio.run(careerdl(app, message, headers, raw_text2, token, raw_text3, prog, batch_name))).start()
 
     except Exception as e:
-        error_msg = (
-            "❌ <b>An error occurred</b>\n\n"
-            f"Error details: <code>{str(e)}</code>\n\n"
-            "Please try again or contact support."
-        )
+        error_msg = ux.card("🚀 CAREERWILL", ux.fail(f"Kuch gadbad ho gayi\nReason: <code>{str(e)}</code>"))
         await message.reply(error_msg)
 
 
