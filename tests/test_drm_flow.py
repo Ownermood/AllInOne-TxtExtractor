@@ -64,6 +64,7 @@ async def _send_vid(bot, m, cc, filename, wm, thumb, name, prog, ch, message_thr
     await asyncio.sleep(0.1)
     EV.append(("up_end", os.path.basename(filename)))
     os.remove(filename)
+    return _Msg(ch)  # real send_vid returns the sent Message (used by the end-of-batch index)
 
 
 async def _send_doc(bot, chat_id, document, caption, message_thread_id, **kw):
@@ -71,6 +72,7 @@ async def _send_doc(bot, chat_id, document, caption, message_thread_id, **kw):
     EV.append(("upload", os.path.basename(document), chat_id, message_thread_id))
     await asyncio.sleep(0.1)
     EV.append(("up_end", os.path.basename(document)))
+    return _Msg(chat_id)  # real send_document_with_fallback returns the sent Message
 
 
 async def _topic(db, user, chat_id, name):
@@ -149,6 +151,8 @@ class _Bot:
             EV.append(("dm", text))
         elif "📂" in text:
             EV.append(("header", text))
+        else:  # anything else posted to the channel (index chunks, COMPLETED card, Done ✅)
+            EV.append(("channel", text))
         return _Msg(chat_id, text)
 
     async def get_me(self):
@@ -203,7 +207,7 @@ class DrmFlowTests(unittest.TestCase):
     def setUp(self):
         EV.clear()
 
-    def run_txt(self, kind, channel=-1001):
+    def run_txt(self, kind, channel=-1001, txt=TXT):
         work = self.work
 
         class UserMsg(_Msg):
@@ -215,7 +219,7 @@ class DrmFlowTests(unittest.TestCase):
 
             async def download(self):
                 p = os.path.join(work, "OG Batch.txt")
-                open(p, "w").write(TXT)
+                open(p, "w").write(txt)
                 return p
 
         real_card = self.D.txt_setup_card
@@ -271,6 +275,37 @@ class DrmFlowTests(unittest.TestCase):
         self.assertGreater(hdr, EV.index(("up_end", "13-10-2026 Judgement Reading.mp4")))
         left = os.path.join(self.work, "downloads", "_up")
         self.assertEqual(os.listdir(left) if os.path.isdir(left) else [], [])
+
+    def _channel_text(self):
+        return [e[1] for e in EV if e[0] == "channel"]
+
+    def test_nested_index_posts_before_completed_card(self):
+        # generic (Subject)(Topic > Title) TXT: index groups by subject, links each
+        # file, and is posted before the COMPLETED summary card.
+        self.run_txt("SUPERGROUP")
+        ch = self._channel_text()
+        idx_block = next((i for i, t in enumerate(ch) if "<blockquote>" in t and "<a href=" in t and "Done" not in t), None)
+        done = next((i for i, t in enumerate(ch) if t == "Done ✅"), None)
+        completed = next((i for i, t in enumerate(ch) if "COMPLETED" in t), None)
+        self.assertIsNotNone(idx_block, ch)
+        self.assertIsNotNone(done)
+        self.assertIsNotNone(completed)
+        self.assertLess(idx_block, completed)  # index comes before the summary
+        self.assertLess(idx_block, done)
+        body = "\n".join(ch)
+        # a clickable link to a file message appears in the index
+        self.assertIn('<a href="https://t.me/', body)
+
+    def test_non_origin_plain_txt_still_gets_index(self):
+        # a non-Origin, plain "Title : url" TXT (no subject parens) still produces an
+        # index: files are grouped under the batch name via the fallback.
+        plain = ("Kinematics 01 : https://cdn.example/v1/hls.m3u8?s=1\n"
+                 "Kinematics 02 : https://cdn.example/p1.pdf\n"
+                 "Thermodynamics 01 : https://cdn.example/v2/hls.m3u8?s=2\n")
+        self.run_txt("SUPERGROUP", txt=plain)
+        ch = self._channel_text()
+        self.assertTrue(any("<blockquote>" in t and "<a href=" in t for t in ch), ch)
+        self.assertTrue(any(t == "Done ✅" for t in ch))
 
     def test_single_link_goes_through_quality_picker(self):
         class LinkMsg(_Msg):

@@ -478,27 +478,64 @@ def _msg_link(chat_id, username, msg_id):
     return None
 
 
-async def _post_topic_index(bot, channel_id, batch, topics):
-    """After a batch: numbered, clickable list of topics (forum topic or the
-    topic's first message in a channel), then 'Done ✅'."""
-    if not topics:
+def _nested_index_messages(batch, subjects, link_fn, limit=3800):
+    """Build the end-of-batch index as a list of HTML messages, each kept under
+    Telegram's 4096 limit. `subjects` is an ordered list of
+    (name, first_mid, children), children being a list of (title, mid):
+      • each subject is a bold link to its first file,
+      • its files are listed as links inside a <blockquote>,
+      • a subject with no children is just the bold link.
+    A subject with more files than fit in one message is split, the later parts
+    marked "(contd)". Only titles the caption already shows are formatted here —
+    nothing fetches or reveals a key or password."""
+    sc = lambda t: _html.escape(str(t or "").strip().lower().translate(_SMALL_CAPS))
+    esc = lambda t: _html.escape(str(t or "").strip())
+    msgs = []
+    buf = sc(f"Batch: {str(batch or '').replace('**', '')}")
+    for name, first_mid, children in subjects:
+        surl = link_fn(first_mid) if first_mid else None
+        subj = f'<b><a href="{_html.escape(surl, quote=True)}">{sc(name)}</a></b>' if surl else f"<b>{sc(name)}</b>"
+        rows = []
+        for title, mid in (children or []):
+            curl = link_fn(mid)
+            label = esc(title) or sc(name)
+            rows.append(f'<a href="{_html.escape(curl, quote=True)}">{label}</a>' if curl else label)
+        pieces = []
+        if rows:
+            cur, cur_len = [], len(subj) + 32
+            for r in rows:
+                if cur and cur_len + len(r) + 1 > limit:
+                    pieces.append(cur)
+                    cur, cur_len = [], len(subj) + 32
+                cur.append(r)
+                cur_len += len(r) + 1
+            if cur:
+                pieces.append(cur)
+        else:
+            pieces.append(None)
+        for pi, rws in enumerate(pieces):
+            head = subj if pi == 0 else f"{subj} (contd)"
+            block = head if not rws else f"{head}\n<blockquote>" + "\n".join(rws) + "</blockquote>"
+            if buf and len(buf) + len(block) + 2 > limit:
+                msgs.append(buf)
+                buf = ""
+            buf = f"{buf}\n\n{block}" if buf else block
+    if buf:
+        msgs.append(buf)
+    return msgs
+
+
+async def _post_topic_index(bot, channel_id, batch, subjects):
+    """After a batch: a nested, clickable index — each subject links to its
+    first file, with its files listed as links in a quote block — then 'Done ✅'."""
+    if not subjects:
         return
     try:
         username = (await bot.get_chat(channel_id)).username
     except Exception:
         username = None
-    sc = lambda t: _html.escape(str(t).strip().lower().translate(_SMALL_CAPS))
-    blocks = [sc(f"Batch: {str(batch or '').replace('**', '')}")]
-    for n, (name, target) in enumerate(topics, 1):
-        url = _msg_link(channel_id, username, target)
-        blocks.append(f'{n}. <a href="{_html.escape(url, quote=True)}">{sc(name)}</a>' if url else f"{n}. {sc(name)}")
-    chunk = ""
-    for block in blocks:
-        if chunk and len(chunk) + len(block) + 2 > 3800:
-            await bot.send_message(channel_id, chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-            chunk = ""
-        chunk = f"{chunk}\n\n{block}" if chunk else block
-    if chunk:
+    link_fn = lambda mid: _msg_link(channel_id, username, mid)
+    for chunk in _nested_index_messages(batch, subjects, link_fn):
         await bot.send_message(channel_id, chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     await bot.send_message(channel_id, "Done ✅")
 
@@ -823,9 +860,10 @@ async def drm_handler(bot: Client, m: Message):
         if not job:
             return
         up_state["job"] = None
-        task, idx, label, folder = job
+        task, idx, label, folder, _subj, _title = job
         try:
-            await task
+            _sent = await task
+            _mark_subject(_subj, _sent, _title)
         except asyncio.CancelledError:
             if not task.cancelled():
                 raise
@@ -838,8 +876,8 @@ async def drm_handler(bot: Client, m: Message):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    def _start_upload(coro, idx, label, folder):
-        up_state["job"] = (asyncio.create_task(coro), idx, label, folder)
+    def _start_upload(coro, idx, label, folder, subject=None, title=None):
+        up_state["job"] = (asyncio.create_task(coro), idx, label, folder, subject, title)
 
     async def _upload_doc(**kw):
         """Send a document; on a long FloodWait wait it out and try again (up to 3 times)."""
@@ -857,13 +895,24 @@ async def drm_handler(bot: Client, m: Message):
         topic_index = []          # [(topic name, thread id or header message id)] for the end index
         topic_seen = {}
         subject_first_msg = {}    # topic -> first uploaded file msg id (fallback index when no marker exists)
+        subject_children = {}     # topic -> [(file title, msg id), ...] in upload order, for the nested index
+        _cur_child = {"title": ""} # title of the file currently being processed (used by _mark_subject)
 
-        def _mark_subject(topic, msg):
-            """Remember the first uploaded message of each subject so the end-of-batch
-            index can link to it even when no forum topic / header / pin was made."""
+        def _mark_subject(topic, msg, title=None):
+            """Record each uploaded file under its subject: the first message (a
+            fallback index) and the ordered (title, id) list that feeds the nested
+            end-of-batch index. The title defaults to the current line's caption
+            title; only titles the caption already shows are used here."""
             mid = getattr(msg, "id", None)
-            if topic and mid and topic not in subject_first_msg:
+            # No subject parsed (plain TXT, link input): group under the batch name
+            # so every institute's batch still gets an index.
+            topic = topic or str(b_name or "").replace("**", "").strip() or "Batch"
+            if not (topic and mid):
+                return
+            if topic not in subject_first_msg:
                 subject_first_msg[topic] = mid
+            _t = title if title is not None else _cur_child.get("title")
+            subject_children.setdefault(topic, []).append((str(_t or "").strip(), mid))
 
         last_header_topic = None
         topic_warned = False      # told the user once that topics could not be made
@@ -1559,6 +1608,11 @@ async def drm_handler(bot: Client, m: Message):
                 cmd = cmd.replace("yt-dlp ", f"yt-dlp {appx_hdr_args} ", 1)
 
             try:
+                # Default subject/title for the nested index, so v_name is always
+                # bound (the m.text flow below doesn't split a topic out).
+                t_name = "Untitled"
+                v_name = name1
+                _cur_child["title"] = v_name
                 if m.text:
                     cc = f'{name1} [{res}p] .mkv'
                     cc1 = f'{name1} .pdf'
@@ -1572,6 +1626,9 @@ async def drm_handler(bot: Client, m: Message):
                         else:
                             t_name = "Untitled"
                             v_name = name1
+
+                        # Title shown under this file's subject in the nested end index.
+                        _cur_child["title"] = v_name
 
                         # --- TOPIC PINNING IMPLEMENTATION ---
                         if pin_topic_mode and t_name and t_name != "Untitled":
@@ -2101,7 +2158,8 @@ async def drm_handler(bot: Client, m: Message):
                             await _wait_upload()
                             _up_dir, pdf_dest = _stage_for_upload(pdf_dest, count)
                             _start_upload(_upload_doc(chat_id=channel_id, document=pdf_dest, caption=cc1,
-                                                      message_thread_id=upload_thread_id), count, namef, _up_dir)
+                                                      message_thread_id=upload_thread_id), count, namef, _up_dir,
+                                          subject=cur_topic, title=v_name)
                             count += 1
 
                         except FloodWait as e:
@@ -2666,7 +2724,8 @@ async def drm_handler(bot: Client, m: Message):
                             # Upload in the background; the next link starts downloading straight away.
                             await _wait_upload()
                             _up_dir, filename = _stage_for_upload(filename, count)
-                            _start_upload(helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name1, prog, channel_id, message_thread_id=upload_thread_id), count, name1, _up_dir)
+                            _start_upload(helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name1, prog, channel_id, message_thread_id=upload_thread_id), count, name1, _up_dir,
+                                          subject=cur_topic, title=v_name)
                             
                             # Success! Cleanup messages
                             if retry_msg:
@@ -2735,6 +2794,21 @@ async def drm_handler(bot: Client, m: Message):
         except Exception:
             pass
     if m.document:
+        if raw_text7 != "/d":
+            # Nested end-of-batch index BEFORE the summary, on every channel/group
+            # run: each subject links to its first file, with its files listed as
+            # links in a quote block. Built from the per-file capture (so plain
+            # channels and PDF-only batches get it too); falls back to the marker
+            # list for forum/pin runs that recorded no per-file titles.
+            if subject_children:
+                _subjects = [(name, kids[0][1], kids) for name, kids in subject_children.items() if kids]
+            else:
+                _subjects = [(name, mid, []) for name, mid in (topic_index or list(subject_first_msg.items()))]
+            if _subjects:
+                try:
+                    await _post_topic_index(bot, channel_id, b_name, _subjects)
+                except Exception as e_idx:
+                    print(f"⚠️ Topic index not sent: {e_idx}")
         _summary = ui.card(
             "✅ COMPLETED",
             f"<blockquote><b>🎯 Batch Name : {b_name}</b></blockquote>\n"
@@ -2747,14 +2821,5 @@ async def drm_handler(bot: Client, m: Message):
         )
         await bot.send_message(channel_id, _summary)
         if raw_text7 != "/d":
-            # End-of-batch index on every channel/group run: prefer the marker-based
-            # topic_index (forum topics / headers / pins); otherwise fall back to the
-            # first uploaded file of each subject, so plain channels and PDF-only
-            # batches also get the linked index.
-            final_index = topic_index or [(name, mid) for name, mid in subject_first_msg.items()]
-            if final_index:
-                try:
-                    await _post_topic_index(bot, channel_id, b_name, final_index)
-                except Exception as e_idx:
-                    print(f"⚠️ Topic index not sent: {e_idx}")
-            await bot.send_message(m.chat.id, _dm_done(b_name, len(links), success_count, failed_count, len(final_index or [])))
+            _idx_count = len(subject_children) or len(topic_index) or len(subject_first_msg)
+            await bot.send_message(m.chat.id, _dm_done(b_name, len(links), success_count, failed_count, _idx_count))
