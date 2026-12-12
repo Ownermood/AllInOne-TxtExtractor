@@ -236,8 +236,10 @@ async def career_will(app: Client, message: Message):
         for b in batches:
             batch_lines += f"<code>{b['id']}</code> — <b>{b['batchName']}</b>\n"
 
-        await message.reply_text(ux.card("🚀 CAREERWILL — BATCHES", batch_lines + "\n" + ux.info("Download ke liye Batch ID bhejo")))
-        input2 = await app.ask(message.chat.id, ux.info("Batch ID yahan bhejo"))
+        input2 = await app.ask(
+            message.chat.id,
+            ux.card("🚀 CAREERWILL — BATCHES", batch_lines + "\n" + ux.info("Download ke liye Batch ID bhejo")),
+        )
         raw_text2 = input2.text.strip()
 
         # Fetch Topics
@@ -252,9 +254,9 @@ async def career_will(app: Client, message: Message):
             topic_lines += f"<code>{topic['id']}</code> — <b>{topic['topicName']}</b>\n"
             id_list += f"{topic['id']}&"
 
-        await message.reply_text(ux.card("🚀 CAREERWILL — TOPICS", topic_lines))
         input3 = await app.ask(message.chat.id, ux.card(
             "🚀 CAREERWILL — TOPICS",
+            topic_lines + "\n"
             "Download ke liye topic IDs bhejo.\n"
             "Format: <code>1&2&3</code>\n"
             f"Saare topics: <code>{id_list}</code>",
