@@ -16,6 +16,7 @@ from pyrogram.handlers import CallbackQueryHandler, MessageHandler
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from db import db as main_db
+import origin_keystore
 from origin_client import ALLOWED_QUALITIES, BASE as ORIGIN_BASE_URL, DEFAULT_QUALITY, OriginClient, is_valid_image
 from topic_handler import (
     get_or_create_forum_topic,
@@ -595,6 +596,7 @@ async def _run_origin_engine(
     stats = {"completed": 0, "failed": 0}
     failed_items: list[tuple[str, dict[str, Any]]] = []
     fail_reasons: list[tuple[str, str]] = []
+    missing_key_items: list[tuple[str, str]] = []  # (video_id, title) skipped for missing/unmatched key
     stat_lock = asyncio.Lock()
 
     async def _process_one(idx: int, sec_name: str, lec: dict[str, Any]) -> None:
@@ -678,6 +680,8 @@ async def _run_origin_engine(
                     stats["failed"] += 1
                     failed_items.append((sec_name, lec))
                     fail_reasons.append((title, str(exc)))
+                    if type(exc).__name__ == "UnsupportedStreamError":
+                        missing_key_items.append((str(vid), title))
                 try:
                     icon = "⚠️" if type(exc).__name__ == "UnsupportedStreamError" else "❌"
                     await status_msg.edit_text(f"{icon} {html.escape(title)}\n⚠️ Error: {html.escape(str(exc))[:500]}" + diagnose_failure(exc, origin=True), parse_mode=ParseMode.HTML)
@@ -708,6 +712,18 @@ async def _run_origin_engine(
             f"Download Summary\n{DIV}\nBatch: {batch_name}\n"
             f"Total tasks: {total}\nCompleted tasks: {stats['completed']}\nFailed tasks: {stats['failed']}"
         )
+    summary_pm = None
+    if missing_key_items:
+        lines = "\n".join(
+            f"• {html.escape(t[:40])} — <code>{html.escape(v)}</code>" for v, t in missing_key_items[:30]
+        )
+        more = f"\n…+{len(missing_key_items) - 30} more" if len(missing_key_items) > 30 else ""
+        done_text = html.escape(done_text) + (
+            f"\n{html.escape(DIV)}\n🔑 Key missing ({len(missing_key_items)}) — in lectures ka plain key "
+            f"Origin owner se lekar save karo, phir Retry:\n{lines}{more}\n"
+            f"Add karne ke liye: /addkey &lt;videoId&gt; &lt;32-hex-key&gt;  (ya /importkeys se file)"
+        )
+        summary_pm = ParseMode.HTML
     rows: list[list[InlineKeyboardButton]] = []
     if failed_items:
         rows.append([InlineKeyboardButton(f"🔄 Retry Failed Tasks ({len(failed_items)})", callback_data="og_retry_failed")])
@@ -716,7 +732,7 @@ async def _run_origin_engine(
         InlineKeyboardButton("📥 My Downloads", callback_data="og_downloads"),
     ])
     rows.append([InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu")])
-    await bot.send_message(control_chat_id, done_text, reply_markup=InlineKeyboardMarkup(rows))
+    await bot.send_message(control_chat_id, done_text, reply_markup=InlineKeyboardMarkup(rows), parse_mode=summary_pm)
 
     # Send clickable All Available Topics index card for Forum GC uploads
     if upload_chat_id < 0 and topic_index:
@@ -1545,7 +1561,104 @@ def register_origin_handlers(bot: Client) -> None:
                 pass
             return
 
+    async def cmd_addkey(client: Client, m: Message) -> None:
+        me = await _get_bot_me(client)
+        if not _is_auth(m.from_user.id, me.username or ""):
+            return
+        parts = (m.text or "").split()
+        if len(parts) < 3:
+            await m.reply_text(
+                "Usage: <code>/addkey &lt;videoId&gt; &lt;32-hex-key&gt;</code>\n"
+                "videoId = lecture ka 24-hex id (summary me diya hota hai), key = Origin owner se mila plain 32-hex key.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        vid, key = parts[1], parts[2]
+        if origin_keystore.set_key(vid, key):
+            await m.reply_text(
+                f"✅ Key saved for video <code>{html.escape(vid.strip().lower())}</code>.\n"
+                f"Ab is lecture pe dobara key daalne ki zarurat nahi — Retry chala do.",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await m.reply_text("❌ Key save nahi hui. Key exactly 32 hex characters ki honi chahiye (0-9, a-f).")
+
+    async def cmd_delkey(client: Client, m: Message) -> None:
+        me = await _get_bot_me(client)
+        if not _is_auth(m.from_user.id, me.username or ""):
+            return
+        parts = (m.text or "").split()
+        if len(parts) < 2:
+            await m.reply_text("Usage: <code>/delkey &lt;videoId&gt;</code>", parse_mode=ParseMode.HTML)
+            return
+        if origin_keystore.remove_key(parts[1]):
+            await m.reply_text("🗑️ Key removed.")
+        else:
+            await m.reply_text("Us videoId ke liye koi saved key nahi mili.")
+
+    async def cmd_keys(client: Client, m: Message) -> None:
+        me = await _get_bot_me(client)
+        if not _is_auth(m.from_user.id, me.username or ""):
+            return
+        keys = origin_keystore.list_keys()
+        n = len(keys)
+        if n == 0:
+            await m.reply_text(
+                "Abhi koi saved key nahi hai.\n\n"
+                "Add karo: <code>/addkey &lt;videoId&gt; &lt;32-hex-key&gt;</code>\n"
+                "Ya ek file me saari keys bhejo: <code>/importkeys</code> (lines: <code>videoId:hexkey</code>).",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        sample = "\n".join(f"• <code>{html.escape(v)}</code>" for v in list(keys)[:40])
+        more = f"\n…+{n - 40} more" if n > 40 else ""
+        await m.reply_text(
+            f"🔑 Saved keys: <b>{n}</b>\n{sample}{more}\n\n"
+            f"Remove: <code>/delkey &lt;videoId&gt;</code> · Add file: <code>/importkeys</code>",
+            parse_mode=ParseMode.HTML,
+        )
+
+    async def cmd_importkeys(client: Client, m: Message) -> None:
+        me = await _get_bot_me(client)
+        if not _is_auth(m.from_user.id, me.username or ""):
+            return
+        work_dir = tempfile.mkdtemp(prefix="origin_keys_", dir=WORK_ROOT) if os.path.isdir(WORK_ROOT) else tempfile.mkdtemp(prefix="origin_keys_")
+        try:
+            os.makedirs(WORK_ROOT, exist_ok=True)
+            doc_msg = await client.ask(
+                m.chat.id,
+                "📄 Keys wali .txt file bhejo. Har line: <code>videoId:hexkey</code> (ya kid:key). "
+                "Blank aur # wali lines ignore hongi.",
+                filters=filters.document,
+                timeout=120,
+            )
+            doc = doc_msg.document
+            if not doc or not (doc.file_name or "").lower().endswith((".txt", ".csv", ".keys")):
+                await m.reply_text("❌ Sirf .txt file bhejo.")
+                return
+            if doc.file_size and doc.file_size > 2 * 1024 * 1024:
+                await m.reply_text("❌ File 2 MB se badi hai.")
+                return
+            path = await doc_msg.download(file_name=os.path.join(work_dir, "keys.txt"))
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+            res = origin_keystore.import_text(text)
+            await m.reply_text(
+                f"✅ Import done.\nNew: {res['added']} · Updated: {res['updated']} · Skipped: {res['skipped']}\n"
+                f"Total saved ab: {origin_keystore.count()}",
+            )
+        except asyncio.TimeoutError:
+            await m.reply_text("⏱️ Timeout. /importkeys dobara chalao.")
+        except Exception as exc:
+            await m.reply_text(f"❌ Import failed: {html.escape(str(exc))}", parse_mode=ParseMode.HTML)
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
     bot.add_handler(MessageHandler(cmd_origin, filters.command(["origin", "ologin"])))
     bot.add_handler(MessageHandler(cmd_odebug, filters.command("odebug")))
     bot.add_handler(MessageHandler(cmd_oauto, filters.command("oauto")))
+    bot.add_handler(MessageHandler(cmd_addkey, filters.command("addkey")))
+    bot.add_handler(MessageHandler(cmd_delkey, filters.command("delkey")))
+    bot.add_handler(MessageHandler(cmd_keys, filters.command("keys")))
+    bot.add_handler(MessageHandler(cmd_importkeys, filters.command("importkeys")))
     bot.add_handler(CallbackQueryHandler(on_origin_callback, filters.regex(r"^og_")))

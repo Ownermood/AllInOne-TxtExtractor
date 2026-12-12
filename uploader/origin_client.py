@@ -14,6 +14,11 @@ from typing import Any, Callable, Optional
 from Crypto.Cipher import AES
 
 try:
+    import origin_keystore
+except Exception:  # pragma: no cover - keystore optional
+    origin_keystore = None  # type: ignore
+
+try:
     import requests
     from requests.adapters import HTTPAdapter
 except ImportError:
@@ -1512,8 +1517,13 @@ class OriginClient:
         return False
 
     @staticmethod
-    def _candidate_keys_from_bytes(apk_key: bytes, f: bytes) -> list[bytes]:
+    def _candidate_keys_from_bytes(apk_key: bytes, f: bytes, extra_keys: Optional[list] = None) -> list[bytes]:
         cands: list[bytes] = []
+        # User-supplied saved plain keys are tried FIRST (used as-is, never unwrapped).
+        if extra_keys:
+            for k in extra_keys:
+                if isinstance(k, (bytes, bytearray)) and len(k) == 16:
+                    cands.append(bytes(k))
         if not f:
             return cands
         if len(f) == 16:
@@ -1597,6 +1607,7 @@ class OriginClient:
         on_segment_progress: Optional[Callable[[int, int], None]] = None,
         max_workers: int = 8,
         cancel_check: Optional[Callable[[], bool]] = None,
+        extra_keys: Optional[list] = None,
     ) -> bool:
         if cancel_check and cancel_check():
             raise RuntimeError("Cancelled by user.")
@@ -1637,7 +1648,7 @@ class OriginClient:
                 return key_cache[full_uri]
             f = self.fetch_bytes(full_uri, retries=4, timeout=25)
             raw_key_cache[full_uri] = f
-            cands = self._candidate_keys_from_bytes(apk_key, f)
+            cands = self._candidate_keys_from_bytes(apk_key, f, extra_keys)
             key_cache[full_uri] = cands
             return cands
 
@@ -1825,6 +1836,14 @@ class OriginClient:
             raise RuntimeError("Cancelled by user.")
 
         apk_key = self._get_apk_key(target_cid)
+        # User-saved plain key for this lecture (official key, used as-is; never unwrapped).
+        saved_key = None
+        if origin_keystore is not None:
+            try:
+                saved_key = origin_keystore.get_key(vid)
+            except Exception:
+                saved_key = None
+        saved_key_list = [saved_key] if saved_key else None
         os.makedirs(work_dir, exist_ok=True)
         if not isinstance(getattr(self, "_dl_diag", None), dict):
             self._dl_diag = {}
@@ -1865,13 +1884,23 @@ class OriginClient:
         try:
             with ThreadPoolExecutor(max_workers=2) as stream_pool:
                 v_fut = stream_pool.submit(
-                    self._decrypt_m3u8, apk_key, video_url, v_ts, None, video_workers, cancel_check
+                    self._decrypt_m3u8, apk_key, video_url, v_ts, None, video_workers, cancel_check, saved_key_list
                 )
                 a_fut = stream_pool.submit(
-                    self._decrypt_m3u8, apk_key, audio_url, a_ts, None, audio_workers, cancel_check
+                    self._decrypt_m3u8, apk_key, audio_url, a_ts, None, audio_workers, cancel_check, saved_key_list
                 )
-                has_video = v_fut.result()
-                has_audio = a_fut.result()
+                try:
+                    has_video = v_fut.result()
+                    has_audio = a_fut.result()
+                except UnsupportedStreamError as _use:
+                    if saved_key:
+                        raise UnsupportedStreamError(
+                            f"Saved key for video {vid} didn't match this lecture. "
+                            f"Please check the key with the Origin owner. ({_use})"
+                        )
+                    raise UnsupportedStreamError(
+                        f"Key missing for video {vid}. Add the plain key with /addkey {vid} <32-hex-key>. ({_use})"
+                    )
 
             def _run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
                 res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
