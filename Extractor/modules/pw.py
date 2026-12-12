@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 import uuid
 from datetime import datetime
@@ -321,33 +322,39 @@ async def pw_login(app, message):
 
         batch_lines = ""
         batch_map = {}
-        for batch in batches:
+        batch_order = []
+        for idx, batch in enumerate(batches, start=1):
             bi = batch.get("_id")
             bn = batch.get("name")
-            batch_lines += f"📖 `{bi}` → {bn}\n"
+            batch_lines += f"{idx}. {bn}\n   🆔 `{bi}`\n"
             batch_map[bi] = bn
-
-        await app.send_message(
-            chat_id=message.chat.id,
-            text=ux.card("⚡ PW — YOUR BATCHES", batch_lines + "\n" + ux.info("Course ID bhejo continue karne ke liye")),
-            reply_markup=None,
-        )
+            batch_order.append((bi, bn))
 
         try:
-            target_id_msg = await app.ask(message.chat.id, text=ux.info("Course ID yahan bhejo"), timeout=300)
+            target_id_msg = await app.ask(
+                message.chat.id,
+                text=ux.card(
+                    "⚡ PW — YOUR BATCHES",
+                    batch_lines + "\n" + ux.info(f"Number (1-{len(batch_order)}) ya Course ID bhejo"),
+                ),
+                timeout=300,
+            )
         except asyncio.TimeoutError:
             await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Time out — Course ID nahi aaya. /pw dobara bhejo.")))
             return
-        target_id = (target_id_msg.text or "").strip()
+        pick = (target_id_msg.text or "").strip()
 
-        if target_id not in batch_map:
-            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Galat Course ID — dobara try karo.")))
+        if pick.isdigit() and 1 <= int(pick) <= len(batch_order):
+            target_id, batch_name = batch_order[int(pick) - 1]
+        elif pick in batch_map:
+            target_id, batch_name = pick, batch_map[pick]
+        else:
+            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Galat number ya Course ID — dobara try karo.")))
             return
 
-        batch_name = batch_map[target_id]
         filename = f"{clean_text(batch_name) or target_id}.txt"
 
-        await app.send_message(
+        status = await app.send_message(
             chat_id=message.chat.id,
             text=ux.card("⚡ PHYSICS WALLAH", ux.working(f"Batch details la raha hoon: {batch_name}…")),
         )
@@ -360,23 +367,42 @@ async def pw_login(app, message):
         if course_resp.status_code != 200:
             err = parse_pw_error(course_resp.status_code, course_resp.text or "")
             LOGGER.error("PW batch details failed (%s): %s", target_id, err)
-            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail(f"Batch details nahi mile\nReason: `{err}`")))
+            await status.edit_text(ux.card("⚡ PHYSICS WALLAH", ux.fail(f"Batch details nahi mile\nReason: `{err}`")))
             return
         course_response = course_resp.json()
 
         subjects = course_response.get("data", {}).get("subjects", [])
         if not subjects:
-            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Is course me koi subject nahi mila.")))
+            await status.edit_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Is course me koi subject nahi mila.")))
             return
 
+        total_subj = len(subjects)
+        link_count = 0
+        last_edit = 0.0
+
+        def _bar(done, total, width=10):
+            filled = int(round(width * done / total)) if total else 0
+            filled = max(0, min(width, filled))
+            return "▓" * filled + "░" * (width - filled)
+
         with open(filename, 'w', encoding='utf-8') as f:
-            for subject in subjects:
+            for s_idx, subject in enumerate(subjects, start=1):
                 si = subject.get("_id")
                 sn = clean_text(subject.get("subject", ""))
-                await app.send_message(
-                    chat_id=message.chat.id,
-                    text=ux.working(f"Subject process ho raha: {sn}…"),
-                )
+
+                now = time.monotonic()
+                if s_idx == 1 or now - last_edit >= 3:
+                    try:
+                        await status.edit_text(ux.card(
+                            "⚡ PHYSICS WALLAH",
+                            f"📚 {batch_name}\n"
+                            f"{ux.working(f'Subjects {s_idx}/{total_subj} · {sn}')}\n"
+                            f"{_bar(s_idx, total_subj)} {int(s_idx * 100 / total_subj)}%\n"
+                            f"🔗 Links: {link_count}",
+                        ))
+                        last_edit = now
+                    except Exception:
+                        pass
 
                 for page in range(1, 12):
                     c_resp = await asyncio.to_thread(
@@ -408,6 +434,7 @@ async def pw_login(app, message):
                                     f.write(f"{topic}:{final_url}\n")
                                 else:
                                     f.write(f"{topic}:{url}\n")
+                                link_count += 1
 
                             for hw in item.get("homeworkIds", []):
                                 for attachment in hw.get("attachmentIds", []):
@@ -422,12 +449,25 @@ async def pw_login(app, message):
                                                 f.write(f"{name}:{final_url}\n")
                                             else:
                                                 f.write(f"{name}:{full_url}\n")
+                                            link_count += 1
                                     except Exception as e:
                                         LOGGER.error("PW error processing attachment: %s", e)
                                         continue
                         except Exception as e:
                             LOGGER.error("PW error processing item: %s", e)
                             continue
+
+        try:
+            await status.edit_text(ux.card(
+                "⚡ PHYSICS WALLAH",
+                f"📚 {batch_name}\n"
+                f"{ux.ok(f'Done · {total_subj}/{total_subj} subjects')}\n"
+                f"{_bar(total_subj, total_subj)} 100%\n"
+                f"🔗 Links: {link_count}\n"
+                f"📄 TXT bhej raha hoon…",
+            ))
+        except Exception:
+            pass
 
         up = f"PW login successful: `{token}`"
         captionn = ux.card("⚡ PHYSICS WALLAH (PW)", f"🎯 Batch: {batch_name}\n✳️ Batch ID: `{target_id}`")
