@@ -30,6 +30,46 @@ DEFAULT_QUALITY: str = os.getenv("DEFAULT_QUALITY", "480p").strip() or "480p"
 DEFAULT_COURSE_ID: str = os.getenv("ORIGIN_COURSE_ID", "69479521f7af6805fa241228").strip()
 DOWNLOAD_WORKERS: int = max(8, int(os.getenv("DOWNLOAD_WORKERS", "48") or "48"))
 CATALOG_WORKERS: int = max(8, int(os.getenv("CATALOG_WORKERS", "24") or "24"))
+# Batch TXT-resolve concurrency (overridable via env). Starts at START, eases
+# up toward CEIL on clean responses and backs off toward FLOOR on 429/5xx.
+RESOLVE_WORKERS: int = max(4, int(os.getenv("RESOLVE_WORKERS", "24") or "24"))
+RESOLVE_START: int = max(4, int(os.getenv("RESOLVE_START", "12") or "12"))
+RESOLVE_FLOOR: int = max(1, int(os.getenv("RESOLVE_FLOOR", "4") or "4"))
+
+
+class _AdaptiveGate:
+    """Bounded concurrency that respects the server. Effective concurrency starts
+    at ``start`` and, as each worker finishes, drops by 2 toward ``floor`` whenever
+    a 429/5xx was seen, or eases up by 1 toward ``ceil`` after a run of clean
+    responses. It only slows Claude's own request rate — it never rotates IPs,
+    proxies or accounts."""
+
+    def __init__(self, start: int, floor: int, ceil: int) -> None:
+        self._cv = threading.Condition()
+        self._limit = max(floor, min(start, ceil))
+        self._floor = floor
+        self._ceil = ceil
+        self._active = 0
+        self._ok_streak = 0
+
+    def acquire(self) -> None:
+        with self._cv:
+            while self._active >= self._limit:
+                self._cv.wait()
+            self._active += 1
+
+    def release(self, throttled: bool = False) -> None:
+        with self._cv:
+            self._active -= 1
+            if throttled:
+                self._limit = max(self._floor, self._limit - 2)
+                self._ok_streak = 0
+            else:
+                self._ok_streak += 1
+                if self._ok_streak >= 8 and self._limit < self._ceil:
+                    self._limit += 1
+                    self._ok_streak = 0
+            self._cv.notify_all()
 
 
 def is_valid_image(path: Optional[str]) -> bool:
@@ -315,6 +355,12 @@ class OriginClient:
                 return self._http_get_bytes(url, headers=headers, timeout=timeout)
             except Exception as e:
                 last_err = e
+                # Note rate-limit / server errors so the batch resolver can ease
+                # off concurrency (never to evade — just to respect the server).
+                status = getattr(getattr(e, "response", None), "status_code", None) \
+                    or getattr(e, "code", None)
+                if status in (429, 500, 502, 503, 504):
+                    self._tl.throttled = True
                 if attempt < retries:
                     time.sleep(min(1.0 * attempt, 5.0))
                     if attempt == 2:
@@ -1154,12 +1200,18 @@ class OriginClient:
                     pass
             return items
 
+        _gate = _AdaptiveGate(RESOLVE_START, RESOLVE_FLOOR, RESOLVE_WORKERS)
+
         def _resolve_one(it: dict[str, Any]) -> None:
             cid = it.get("course_id") or self.course_id
             vid = it.get("id") or ""
             itype = (it.get("item_type") or "video").strip().lower()
             if not cid or not vid:
                 return
+            _gate.acquire()
+            _tl = getattr(self, "_tl", None)
+            if _tl is not None:
+                _tl.throttled = False
             try:
                 if itype == "pdf":
                     purl, ppass = self._fetch_pdf_info(vid, cid)
@@ -1173,6 +1225,8 @@ class OriginClient:
                         it["stream_url"] = surl
             except Exception:
                 pass
+            finally:
+                _gate.release(bool(getattr(_tl, "throttled", False)) if _tl is not None else False)
 
         total = len(to_resolve)
         _plock = threading.Lock()
@@ -1189,9 +1243,11 @@ class OriginClient:
             except Exception:
                 pass
 
-        # Pass 1: Moderate concurrency (10 workers) to avoid OpenResty 429 rate-limits.
-        # Use submit/as_completed so progress ticks up live as each link resolves.
-        with ThreadPoolExecutor(max_workers=min(10, total)) as pool:
+        # Pass 1: the thread pool is sized to the ceiling, but the _AdaptiveGate
+        # caps how many actually run at once and backs off on 429/5xx, so we go
+        # fast when the server is happy and ease off when it rate-limits.
+        # submit/as_completed keeps progress ticking live as each link resolves.
+        with ThreadPoolExecutor(max_workers=min(RESOLVE_WORKERS, total)) as pool:
             futures = [pool.submit(_resolve_one, it) for it in to_resolve]
             for fut in as_completed(futures):
                 try:
