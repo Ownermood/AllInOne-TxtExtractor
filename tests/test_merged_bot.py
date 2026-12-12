@@ -782,6 +782,15 @@ class TestCompatAndDatabase(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_eval_refuses_without_owner_and_logs_no_channel(self):
+        with open("Extractor/modules/eval.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        # Both exec entry points guard on a valid OWNER_ID.
+        self.assertEqual(src.count("if not OWNER_ID or not message.from_user"), 2)
+        # Code output never goes to a log/content channel.
+        for leak in ("PREMIUM_LOGS", "CHANNEL_ID", "log_channel"):
+            self.assertNotIn(leak, src)
+
     def test_download_handler_is_premium_gated(self):
         with open("Extractor/modules/uploader_hub.py", "r", encoding="utf-8") as f:
             src = f.read()

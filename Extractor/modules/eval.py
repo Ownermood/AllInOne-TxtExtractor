@@ -27,6 +27,10 @@ async def edit_or_reply(msg: Message, **kwargs):
 @app.on_edited_message(filters.command(["eval", "x"])& filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
 @app.on_message( filters.command(["eval", "x"]) & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
 async def executor(client, message):
+    # Refuse remote code execution unless a valid OWNER_ID is configured and it is
+    # the owner invoking it (OWNER_ID defaults to 0 when unset).
+    if not OWNER_ID or not message.from_user or message.from_user.id != OWNER_ID:
+        return
     if len(message.command) < 2:
         return await edit_or_reply(message, text="<b>ᴡʜᴀᴛ ʏᴏᴜ ᴡᴀɴɴᴀ ᴇxᴇᴄᴜᴛᴇ ʙᴀʙʏ ?</b>")
     try:
@@ -129,6 +133,9 @@ async def forceclose_command(_, CallbackQuery):
 @app.on_edited_message( filters.command("sh") & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
 @app.on_message(filters.command("sh") & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
 async def shellrunner(app, message):
+    # Refuse shell execution unless a valid OWNER_ID is configured and it is the owner.
+    if not OWNER_ID or not message.from_user or message.from_user.id != OWNER_ID:
+        return
     if len(message.command) < 2:
         return await edit_or_reply(message, text="<b>ᴇxᴀᴍᴩʟᴇ :</b>\n/sh git pull")
     text = message.text.split(None, 1)[1]
