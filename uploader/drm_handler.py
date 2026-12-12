@@ -1116,6 +1116,16 @@ async def drm_handler(bot: Client, m: Message):
                 failed_count += 1
                 continue
 
+            # Origin login PDFs carry their own open-password in the title as "[Pass: <value>]".
+            # Pull it out (to open the PDF on upload) and strip it from the title so it never
+            # shows in the file name or caption. Only the user's own password from the TXT line
+            # is used here — nothing guesses, brute-forces or recovers a password.
+            _pdf_pass = None
+            _mpass = re.search(r'\[Pass:\s*([^\]]+?)\s*\]', links[i][0])
+            if _mpass:
+                _pdf_pass = _mpass.group(1).strip()
+                links[i][0] = re.sub(r'\s*\[Pass:\s*[^\]]*\]', '', links[i][0]).strip()
+
             name1 = links[i][0].replace("(", "[").replace(")", "]").replace("_", "").replace("\t", "").replace(":", "").replace("/", "").replace("+", "").replace("#", "").replace("|", "").replace("@", "").replace("*", "").replace(".", "").replace("https", "").replace("http", "").replace("rickcoder007", "").replace("Rick_Johnson", "").strip()
             # FIX: If name1 matches the protocol (like 'https') or is empty after stripping, assign a default
             if not name1 or name1.lower() in ["https", "http", ""]:
@@ -2051,6 +2061,27 @@ async def drm_handler(bot: Client, m: Message):
                                 }
                             pdf_dest = f"{namef}.pdf"
                             await helper.direct_download_file(url, pdf_dest, headers=pdf_headers)
+
+                            # If the TXT line carried the user's own [Pass: ...], open the PDF with
+                            # exactly that password and upload an unlocked copy, so no password is
+                            # needed to open it. On a missing/wrong password, upload the original as
+                            # before and say so. Nothing guesses, brute-forces or recovers a password.
+                            if _pdf_pass:
+                                _unl = f"{namef}.unlocked.pdf"
+                                try:
+                                    from origin_media_tools import unlock_pdf_file as _unlock_pdf
+                                    await asyncio.to_thread(_unlock_pdf, pdf_dest, _pdf_pass, _unl)
+                                    os.replace(_unl, pdf_dest)
+                                except Exception:
+                                    try:
+                                        if os.path.exists(_unl):
+                                            os.remove(_unl)
+                                    except Exception:
+                                        pass
+                                    try:
+                                        await bot.send_message(channel_id, ui.card("🔒 PDF LOCKED", f"<b>{namef}</b>\nPassword kaam nahi aaya, original (locked) upload kiya."), message_thread_id=upload_thread_id, disable_web_page_preview=True)
+                                    except Exception:
+                                        pass
 
                             await _wait_upload()
                             _up_dir, pdf_dest = _stage_for_upload(pdf_dest, count)
