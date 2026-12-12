@@ -60,14 +60,53 @@ async def adda_command_handler(app, m):
             headers=headers
         ).json().get("data", [])
 
-        for package in packages:
-            package_id = package.get("packageId")
-            package_title = package.get("title", "").replace('|', '_').replace('/', '_')
-            if not package_id or not package_title:
-                continue  # Skip if package ID or title is missing
+        if not packages:
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Koi purchased batch nahi mila")))
+            return
 
-            await m.reply_text(ux.card("🎯 ADDA 247", ux.working(f"Batch: {package_title}")))
+        # Numbered text batch list (name + ID). User sends number, ID, or 'all'.
+        pkg_lines = ""
+        pkg_map = {}
+        pkg_order = []
+        for idx, package in enumerate(packages, start=1):
+            pid = package.get("packageId")
+            ptitle = (package.get("title", "") or "").replace('|', '_').replace('/', '_')
+            if not pid or not ptitle:
+                continue
+            pkg_lines += f"{idx}. {ptitle}\n   🆔 <code>{pid}</code>\n"
+            pkg_map[str(pid)] = ptitle
+            pkg_order.append((pid, ptitle))
+
+        if not pkg_order:
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Koi valid batch nahi mila")))
+            return
+
+        pick_msg = await app.ask(
+            m.chat.id,
+            ux.card(
+                "🎯 ADDA 247 — BATCHES",
+                pkg_lines + "\n" + ux.info(f"Number (1-{len(pkg_order)}), Package ID, ya <code>all</code> bhejo"),
+            ),
+        )
+        pick = (pick_msg.text or "").strip()
+
+        if pick.lower() == "all":
+            selected = pkg_order
+        elif pick.isdigit() and 1 <= int(pick) <= len(pkg_order):
+            selected = [pkg_order[int(pick) - 1]]
+        elif pick in pkg_map:
+            selected = [(pick, pkg_map[pick])]
+        else:
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Galat number/ID — dobara /adda bhejo")))
+            return
+
+        status = await m.reply_text(ux.card("🎯 ADDA 247", ux.working("Batch details la raha hoon…")))
+        last_edit = 0.0
+        total_pkg = len(selected)
+
+        for p_idx, (package_id, package_title) in enumerate(selected, start=1):
             start = time.time()
+            link_count = 0
             file_name = f"{package_id}_{package_title}.txt"
             with open(file_name, "w") as file:
                 child_packages = requests.get(
@@ -77,9 +116,21 @@ async def adda_command_handler(app, m):
 
                 for child in child_packages:
                     child_id = child.get("packageId")
-                    child_title = child.get("title", "").replace('|', '_').replace('/', '_')
+                    child_title = (child.get("title", "") or "").replace('|', '_').replace('/', '_')
                     if not child_id or not child_title:
                         continue  # Skip if child ID or title is missing
+
+                    now = time.monotonic()
+                    if now - last_edit >= 3:
+                        try:
+                            await status.edit_text(ux.card(
+                                "🎯 ADDA 247",
+                                ux.working(f"Batch {p_idx}/{total_pkg} · {package_title}")
+                                + f"\n📂 {child_title}\n🔗 Links: {link_count}",
+                            ))
+                            last_edit = now
+                        except Exception:
+                            pass
 
                     online_classes = requests.get(
                         f"https://store.adda247.com/api/v1/my/purchase/OLC/{child_id}?src=aweb",
@@ -96,6 +147,7 @@ async def adda_command_handler(app, m):
                         if pdf_file:
                             pdf_link = f"https://store.adda247.com/{pdf_file}"
                             file.write(f"{class_name}:{pdf_link}\n")
+                            link_count += 1
 
                         # Handle Video URL
                         video_url = online_class.get("url")
@@ -109,6 +161,7 @@ async def adda_command_handler(app, m):
                                     if "480p30playlist.m3u8" in line:
                                         stream_url = line.replace('/updated', '/demo/updated')
                                         file.write(f"{class_name}:{stream_url}\n")
+                                        link_count += 1
                             except Exception:
                                 continue  # Skip if video URL fails to fetch
 
@@ -122,6 +175,7 @@ async def adda_command_handler(app, m):
                     f"📚 Batch: {package_title}\n"
                     f"📅 Date: {time_new} IST\n"
                     f"⌛ Time: {elapsed_time:.1f}s\n"
+                    f"🔗 Links: {link_count}\n"
                     f"🔗 Join: {join}\n\n"
                     f"🚀 Extracted by: {mention}\n"
                     f"{BOT_TEXT}"
@@ -130,6 +184,13 @@ async def adda_command_handler(app, m):
                 await app.send_document(PREMIUM_LOGS, file_name, caption=caption)
 
             os.remove(file_name)
+
+        try:
+            await status.edit_text(
+                ux.card("🎯 ADDA 247", ux.ok(f"Ho gaya · {total_pkg} batch") + "\n📤 File bhej diya")
+            )
+        except Exception:
+            pass
 
     except requests.exceptions.RequestException as req_err:
         await m.reply_text(ux.card("🎯 ADDA 247", ux.fail(f"Request error: {str(req_err)}")))
