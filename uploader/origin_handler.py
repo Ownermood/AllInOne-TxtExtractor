@@ -735,11 +735,9 @@ async def _run_origin_engine(
                         _pdf_kw = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
                         await bot.send_document(upload_chat_id, document=fpath, caption=caption, parse_mode=ParseMode.HTML, **_pdf_kw)
                 else:
-                    # Keep the lecture's own poster when available; otherwise fall back
-                    # to the brand thumbnail (CLAT OWNER) so every video still has one.
-                    thumb = media.get("thumb_path") if (prefs["send_thumbnail"] and is_valid_image(media.get("thumb_path"))) else None
-                    if not thumb and os.path.isfile(BRAND_THUMB):
-                        thumb = BRAND_THUMB
+                    # OWNER: CLAT OWNER logo on every lecture, replacing Origin's own
+                    # poster. The send_thumbnail toggle still lets the user turn it off.
+                    thumb = BRAND_THUMB if (prefs["send_thumbnail"] and os.path.isfile(BRAND_THUMB)) else None
                     if tid:
                         await send_video_with_fallback(
                             bot, upload_chat_id, fpath, caption, tid, thumb=thumb, supports_streaming=True, parse_mode=ParseMode.HTML
