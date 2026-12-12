@@ -356,6 +356,7 @@ CONVERTERS_MENU_KB = InlineKeyboardMarkup([
 
 TOOLS_MENU_KB = InlineKeyboardMarkup([
     [InlineKeyboardButton("📨 Channel Range Forwarder (/forward)", callback_data="cmd_forward_")],
+    [InlineKeyboardButton("✏️ Sort / Clean TXT (/e2t)", callback_data="cmd_e2t_")],
     [
         InlineKeyboardButton("🪪 My ID & Info", callback_data="cmd_id_"),
         InlineKeyboardButton("💳 My Plan", callback_data="cmd_plan_"),
@@ -873,6 +874,9 @@ async def _dispatch_callback(client: Client, query: CallbackQuery):
     elif data == "cmd_forward_":
         from Extractor.modules.forward import forward_range_handler
         await forward_range_handler(client, msg)
+    elif data == "cmd_e2t_":
+        from Extractor.modules.edit_txt import e2t_flow
+        await e2t_flow(client, msg)
     elif data == "cmd_stop_":
         from Extractor.modules.uploader_hub import stop_upload_cmd
         await stop_upload_cmd(client, msg)

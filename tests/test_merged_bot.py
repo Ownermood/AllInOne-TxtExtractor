@@ -851,5 +851,44 @@ class TestGeminiMergedPatches(unittest.TestCase):
         asyncio.run(_run())
 
 
+class TestEditTxtSorter(unittest.TestCase):
+    def test_sort_preserves_key_pass_and_order(self):
+        from Extractor.modules import edit_txt
+
+        sample = [
+            "Physics : https://a.m3u8*0123456789abcdef0123456789abcdef\n",
+            "Chemistry : https://c.pdf [Pass: my Pass 12]\n",
+            "\n",
+            "biology : https://b.mp4\n",
+            "Physics : https://a2.m3u8*ffffffffffffffffffffffffffffffff\n",
+            "Algebra : https://x.pdf\n",
+            "   \n",
+        ]
+        out = edit_txt._sort_txt_lines(sample)
+
+        # Blank / whitespace-only lines dropped
+        self.assertEqual(len(out), 5)
+        # Sorted A-Z (case-insensitive) by title before first ':'
+        self.assertEqual([edit_txt._title_of(l) for l in out],
+                         sorted(edit_txt._title_of(l) for l in out))
+        self.assertTrue(out[0].startswith("Algebra"))
+        # *key preserved byte-exact and same-title order stable
+        self.assertTrue(out[-2].endswith("*0123456789abcdef0123456789abcdef"))
+        self.assertTrue(out[-1].endswith("*ffffffffffffffffffffffffffffffff"))
+        # [Pass: ...] preserved byte-exact
+        self.assertIn("[Pass: my Pass 12]", "\n".join(out))
+
+    def test_e2t_wired_into_tools_menu(self):
+        from Extractor.modules import edit_txt
+
+        self.assertTrue(hasattr(edit_txt, "e2t_flow"))
+        self.assertTrue(hasattr(edit_txt, "e2t_command"))
+        start_src = os.path.join(ROOT_DIR, "Extractor", "modules", "start.py")
+        with open(start_src, "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('callback_data="cmd_e2t_"', src)
+        self.assertIn('from Extractor.modules.edit_txt import e2t_flow', src)
+
+
 if __name__ == "__main__":
     unittest.main()
