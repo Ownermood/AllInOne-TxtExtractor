@@ -14,6 +14,36 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 LINE = "━━━━━━━━━━━━━━━━━━"
 
 
+# --- Shared card/status helpers (mirror Extractor/core/ux.py so the uploader
+# and the extractors read the same way: one divider, one header format). ---
+def card(title: str, body: str = "") -> str:
+    """A titled card: `<TITLE>` then the divider, then an optional body.
+
+    `title` may carry its leading emoji / HTML, e.g. "⏳ VIDEO DOWNLOADING".
+    """
+    head = (title or "").strip()
+    body = (body or "").strip()
+    if body:
+        return f"{head}\n{LINE}\n{body}"
+    return f"{head}\n{LINE}"
+
+
+def working(msg: str) -> str:
+    return f"⏳ {msg}"
+
+
+def ok(msg: str) -> str:
+    return f"✅ {msg}"
+
+
+def fail(msg: str) -> str:
+    return f"❌ {msg}"
+
+
+def info(msg: str) -> str:
+    return f"👉 {msg}"
+
+
 def btn(text, data):
     return InlineKeyboardButton(text, callback_data=data)
 

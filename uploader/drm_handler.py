@@ -1661,7 +1661,7 @@ async def drm_handler(bot: Client, m: Message):
                     try:
                         namef = name1
                         pdf_file = f"{namef}.pdf"
-                        prog = await bot.send_message(channel_id, f"<i><b>📄 Downloading Appx Encrypted PDF...</b></i>\n<blockquote><b>{str(count).zfill(3)}) {namef}</b></blockquote>", disable_web_page_preview=True)
+                        prog = await bot.send_message(channel_id, ui.card("⏳ APPX ENCRYPTED PDF", f"<b>{str(count).zfill(3)}) {namef}</b>"), message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         await download_xor_pdf(pdf_file, url, appx_info.pdf_enc_key)
                         if prog:
                             try: await prog.delete(True)
@@ -1676,7 +1676,7 @@ async def drm_handler(bot: Client, m: Message):
                         if prog:
                             try: await prog.delete(True)
                             except: pass
-                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         count += 1
                         failed_count += 1
                         continue
@@ -1688,7 +1688,7 @@ async def drm_handler(bot: Client, m: Message):
                     try:
                         namef = name1
                         pdf_file = f"{namef}.pdf"
-                        prog = await bot.send_message(channel_id, f"<i><b>📄 Downloading Appx Encrypted PDF...</b></i>\n<blockquote><b>{str(count).zfill(3)}) {namef}</b></blockquote>", disable_web_page_preview=True)
+                        prog = await bot.send_message(channel_id, ui.card("⏳ APPX ENCRYPTED PDF", f"<b>{str(count).zfill(3)}) {namef}</b>"), message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         await download_xor_pdf(pdf_file, url, appx_info.pdf_enc_key)
                         if prog:
                             try: await prog.delete(True)
@@ -1703,7 +1703,7 @@ async def drm_handler(bot: Client, m: Message):
                         if prog:
                             try: await prog.delete(True)
                             except: pass
-                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed (Enc)**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed (Enc)**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         count += 1
                         failed_count += 1
                         continue
@@ -1715,7 +1715,7 @@ async def drm_handler(bot: Client, m: Message):
                     try:
                         namef = name1
                         pdf_file = f"{namef}.pdf"
-                        prog = await bot.send_message(channel_id, f"<i><b>📄 Downloading Cloudflare PDF...</b></i>\n<blockquote><b>{str(count).zfill(3)}) {namef}</b></blockquote>", disable_web_page_preview=True)
+                        prog = await bot.send_message(channel_id, ui.card("⏳ CLOUDFLARE PDF", f"<b>{str(count).zfill(3)}) {namef}</b>"), message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         await download_cloudflare_pdf(url, pdf_file)
                         if prog:
                             try: await prog.delete(True)
@@ -1730,7 +1730,7 @@ async def drm_handler(bot: Client, m: Message):
                         if prog:
                             try: await prog.delete(True)
                             except: pass
-                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         count += 1
                         failed_count += 1
                         continue
@@ -1752,19 +1752,19 @@ async def drm_handler(bot: Client, m: Message):
                                     if _msg:
                                         try: await _msg.delete(True)
                                         except: pass
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
                             remaining_links = len(links) - count
                             progress = (count / len(links)) * 100
-                            Show = f"<i><b>🔐 XOR Encrypted Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
+                            Show = ui.card("⏳ XOR ENCRYPTED VIDEO", f"<b>{str(count).zfill(3)}) {name1}</b>")
 
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
 
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
 
                             # Download with Appx headers (non-blocking)
                             appx_hdr_args = get_ytdlp_appx_header_args()
@@ -1794,7 +1794,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             if attempt == 3:
                                 if retry_msg:
                                     try: await retry_msg.delete(True)
@@ -1824,17 +1824,17 @@ async def drm_handler(bot: Client, m: Message):
                                     if _msg:
                                         try: await _msg.delete(True)
                                         except: pass
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
-                            Show = f"<i><b>📦 ZIP→Video Processing (UHS {appx_info.uhs_version})</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
+                            Show = ui.card(f"⏳ ZIP→VIDEO (UHS {appx_info.uhs_version})", f"<b>{str(count).zfill(3)}) {name1}</b>")
 
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
 
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
 
                             # Run ZIP-to-video pipeline
                             out_dir = f"appx_zip_{count}"
@@ -1868,7 +1868,7 @@ async def drm_handler(bot: Client, m: Message):
                             try:
                                 shutil.rmtree(f"appx_zip_{count}", ignore_errors=True)
                             except: pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**ZIP Processing Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**ZIP Processing Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             if attempt == 3:
                                 if retry_msg:
                                     try: await retry_msg.delete(True)
@@ -1897,17 +1897,17 @@ async def drm_handler(bot: Client, m: Message):
                                     if _msg:
                                         try: await _msg.delete(True)
                                         except: pass
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
-                            Show = f"<i><b>📡 HLS Live Stream Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
+                            Show = ui.card("⏳ HLS LIVE STREAM", f"<b>{str(count).zfill(3)}) {name1}</b>")
 
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
 
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
 
                             # Download HLS live with yt-dlp (non-blocking)
                             appx_hdr_args = get_ytdlp_appx_header_args()
@@ -1931,7 +1931,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**HLS Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**HLS Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             if attempt == 3:
                                 if retry_msg:
                                     try: await retry_msg.delete(True)
@@ -2159,18 +2159,18 @@ async def drm_handler(bot: Client, m: Message):
                                     except:
                                         pass
                                 
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
                             Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
-                            Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>" 
+                            Show = ui.card("⏳ VIDEO DOWNLOADING", f"<b>{str(count).zfill(3)}) {name1}</b>")
                             
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
                             res_file = await helper.download_video(url, cmd, name)  
                             filename = res_file  
@@ -2206,7 +2206,7 @@ async def drm_handler(bot: Client, m: Message):
                                 except:
                                     pass
 
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2254,18 +2254,18 @@ async def drm_handler(bot: Client, m: Message):
                                     except:
                                         pass
                                 
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
                             Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
-                            Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>" 
+                            Show = ui.card("⏳ VIDEO DOWNLOADING", f"<b>{str(count).zfill(3)}) {name1}</b>")
                             
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
                             res_file = await helper.process_zip_to_video(url,  name)  
                             filename = res_file  
@@ -2300,7 +2300,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2352,18 +2352,18 @@ async def drm_handler(bot: Client, m: Message):
                                     except:
                                         pass
                                 
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
                             Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
-                            Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>" 
+                            Show = ui.card("⏳ VIDEO DOWNLOADING", f"<b>{str(count).zfill(3)}) {name1}</b>")
                             
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
                             if ".m3u8" in url:
                                 print(f"⚡ Detected Appx M3U8, switching to batch downloader for {namef}")
@@ -2402,7 +2402,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2451,12 +2451,12 @@ async def drm_handler(bot: Client, m: Message):
                                     except:
                                         pass
                                 
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
                             Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
-                            Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            Show = ui.card("⏳ VIDEO DOWNLOADING", f"<b>{str(count).zfill(3)}) {name1}</b>")
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
                             res_file = await helper.decrypt_and_merge_video(mpd, keys_string, path, name, raw_text2)
                             filename = res_file
@@ -2486,7 +2486,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2516,7 +2516,7 @@ async def drm_handler(bot: Client, m: Message):
                     if ".mpd" in url.lower() and not keys_string and await asyncio.to_thread(_mpd_looks_drm, url):
                         drm_skipped.append(name1)
                         try:
-                            await bot.send_message(channel_id, f"<b>{str(count).zfill(3)}) {name1}</b>\n🔒 DRM video, skip", disable_web_page_preview=True)
+                            await bot.send_message(channel_id, ui.card("🔒 DRM VIDEO — SKIPPED", f"<b>{str(count).zfill(3)}) {name1}</b>"), message_thread_id=upload_thread_id, disable_web_page_preview=True)
                         except Exception:
                             pass
                         count += 1
@@ -2547,18 +2547,18 @@ async def drm_handler(bot: Client, m: Message):
                                     except:
                                         pass
                                 
-                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
+                                retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`', message_thread_id=upload_thread_id)
                                 await asyncio.sleep(2)
 
                             Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
-                            Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
+                            Show = ui.card("⏳ VIDEO DOWNLOADING", f"<b>{str(count).zfill(3)}) {name1}</b>")
                             
                             time_since_last_msg = time.time() - last_msg_time
                             if time_since_last_msg < 3:
                                 await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
-                            prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
+                            prog = await bot.send_message(channel_id, Show, message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
                             
                             # CW / DRM Integration Check
@@ -2582,7 +2582,7 @@ async def drm_handler(bot: Client, m: Message):
                             # -- CLASSPLUS ENCRYPTED VIDEO DECRYPTION --
                             if cp_encn_video and res_file and os.path.exists(res_file):
                                 try:
-                                    status_msg = await bot.send_message(channel_id, f"🔐 **Decrypting Classplus Video...**\n`{name1}`")
+                                    status_msg = await bot.send_message(channel_id, ui.card("⏳ DECRYPTING CLASSPLUS VIDEO", f"<code>{name1}</code>"), message_thread_id=upload_thread_id)
                                     # Decrypt in-place
                                     print(f"DEBUG: URL passed to decrypt: {url}", flush=True)
                                     decrypt_cp_encn_video(res_file, url)
@@ -2590,7 +2590,7 @@ async def drm_handler(bot: Client, m: Message):
                                     print(f"✅ Decryption Successful: {res_file}")
                                 except Exception as e_dec:
                                     print(f"❌ Decryption Failed: {e_dec}")
-                                    await bot.send_message(channel_id, f"⚠️ Decryption Error: {e_dec}")
+                                    await bot.send_message(channel_id, f"⚠️ Decryption Error: {e_dec}", message_thread_id=upload_thread_id)
                                     # We don't raise here to allow upload of encrypted file if needed, 
                                     # but typically it's useless. Let's proceed.
 
@@ -2628,7 +2628,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2646,7 +2646,7 @@ async def drm_handler(bot: Client, m: Message):
                         continue
                 
             except Exception as e:
-                await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
+                await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', message_thread_id=upload_thread_id, disable_web_page_preview=True)
                 count += 1
                 failed_count += 1
                 continue

@@ -104,7 +104,16 @@ def _install_stubs():
 
     async def wait_input(*a, **k):
         return None, None
-    _mod("ui", wait_button=wait_button, wait_input=wait_input)
+
+    _LINE = "━━━━━━━━━━━━━━━━━━"
+
+    def _card(title, body=""):
+        head = (title or "").strip()
+        body = (body or "").strip()
+        return f"{head}\n{_LINE}\n{body}" if body else f"{head}\n{_LINE}"
+    _mod("ui", wait_button=wait_button, wait_input=wait_input, LINE=_LINE,
+         card=_card, working=lambda m: f"⏳ {m}", ok=lambda m: f"✅ {m}",
+         fail=lambda m: f"❌ {m}", info=lambda m: f"👉 {m}")
 
 
 class _Msg:
