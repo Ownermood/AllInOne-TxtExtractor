@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import urllib.parse
 from typing import Any, Optional
 
 from pyrogram import Client, filters
@@ -15,26 +16,35 @@ from pyrogram.handlers import CallbackQueryHandler, MessageHandler
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from db import db as main_db
-from origin_client import (
-    ALLOWED_QUALITIES,
-    BASE as ORIGIN_BASE_URL,
-    DEFAULT_QUALITY,
-    OriginClient,
-    download_valid_thumbnail,
-    is_valid_image,
-)
+from origin_client import ALLOWED_QUALITIES, BASE as ORIGIN_BASE_URL, DEFAULT_QUALITY, OriginClient, is_valid_image
 from topic_handler import (
     get_or_create_forum_topic,
     send_document_with_fallback,
     send_video_with_fallback,
 )
 from vars import CREDIT, CREDIT_LINK, OWNER
+from utils import diagnose_failure
+from origin_media_tools import download_public_video, unlock_pdf_file, MAX_PDF_BYTES
 
 DIV = "━━━━━━━━━━━━━━━━━━━━"
 BATCHES_PER_PAGE = 6
 SECTIONS_PER_PAGE = 10
 LECTURES_PER_PAGE = 10
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "6") or "6"))
+
+# Pyrogram get_me() is rate-limited; reuse the bot identity across handlers.
+_BOT_ME_CACHE: dict[int, Any] = {}
+
+
+async def _get_bot_me(client: Client) -> Any:
+    cached = _BOT_ME_CACHE.get(id(client))
+    if cached is not None:
+        return cached
+    me = getattr(client, "me", None)
+    if me is None:
+        me = await client.get_me()
+    _BOT_ME_CACHE[id(client)] = me
+    return me
 WORK_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "origin_tmp")
 SESSION_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "origin_sessions.db")
 
@@ -268,21 +278,29 @@ async def _get_client(user_id: int, force_refresh: bool = False) -> Optional[Ori
     return client
 
 
+def _clean_by(raw: Any) -> str:
+    """Single short line for 'Extracted By'; falls back to CREDIT if junk was saved."""
+    default_by = (CREDIT or "CLAT OWNER").strip() or "CLAT OWNER"
+    val = str(raw or "").strip().splitlines()[0].strip() if str(raw or "").strip() else ""
+    val = val.strip("➥🌷 ").strip()
+    if not val or len(val) > 40 or re.search(r"(?i)index:|title:|batch:|extracted by", val):
+        return default_by
+    return val
+
+
 def _format_caption(index: int, title: str, topic: str, batch_name: str, prefs: dict[str, Any]) -> str:
     seq = f"{max(1, int(index)):03d}"
     clean_title = html.escape((title or "Untitled Lecture").strip())
     clean_topic = html.escape((topic or clean_title).strip())
     clean_batch = html.escape((batch_name or "Course Batch").strip())
-    clean_by = html.escape((prefs.get("extracted_by") or "CLAT OWNER").strip())
-    clean_url = html.escape((prefs.get("footer_url") or "https://t.me/CLAT_OWNER").strip(), quote=True)
-    clean_label = html.escape((prefs.get("footer_label") or f"➥ 🌷 {clean_by} 🌷").strip())
+    clean_by = html.escape(_clean_by(prefs.get("extracted_by")))
+    clean_url = html.escape((prefs.get("footer_url") or CREDIT_LINK or "https://t.me/CLAT_OWNER").strip(), quote=True)
     return (
         f"<b>Index:</b> {seq}\n\n"
         f"<b>Title:</b> {clean_title}\n\n"
         f"<b>Topic:</b> {clean_topic}\n\n"
         f"<b>Batch:</b> {clean_batch}\n\n"
-        f"<b>Extracted By:</b> {clean_by}\n\n"
-        f'<a href="{clean_url}">{clean_label}</a>'
+        f'<b>Extracted By:</b> <a href="{clean_url}">➥ 🌷 {clean_by} 🌷</a>'
     )
 
 
@@ -300,6 +318,7 @@ def _welcome_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🔐 Login to Origin Coaching", callback_data="og_login_origin")],
         [InlineKeyboardButton("🌐 Login to Custom Graphy Site", callback_data="og_login_custom")],
         [InlineKeyboardButton("⚙️ Origin Settings", callback_data="og_settings")],
+        [InlineKeyboardButton("🧰 Video / PDF Tools", callback_data="og_tools")],
         [InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu")],
     ])
 
@@ -323,6 +342,7 @@ def _batches_kb(batches: list[dict[str, Any]], active_cid: str = "", page: int =
             nav.append(InlineKeyboardButton("View More »", callback_data=f"og_bpage:{page + 1}"))
         if nav:
             rows.append(nav)
+    rows.append([InlineKeyboardButton("🚀 Saare Batches A-Z (sirf naye)", callback_data="og_all_batches")])
     rows.append([
         InlineKeyboardButton("🔄 Refresh Batches", callback_data="og_refresh_batches"),
         InlineKeyboardButton("👤 Accounts / Login", callback_data="og_accounts"),
@@ -331,6 +351,7 @@ def _batches_kb(batches: list[dict[str, Any]], active_cid: str = "", page: int =
         InlineKeyboardButton("⚙️ Origin Settings", callback_data="og_settings"),
         InlineKeyboardButton("📥 My Downloads", callback_data="og_downloads"),
     ])
+    rows.append([InlineKeyboardButton("🧰 Video / PDF Tools", callback_data="og_tools")])
     rows.append([InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu")])
     return InlineKeyboardMarkup(rows)
 
@@ -462,7 +483,8 @@ async def _show_batches(bot: Client, user_id: int, target_msg: Message, force_re
     except Exception as exc:
         await _safe_edit(
             target_msg,
-            f"❌ Failed to load batches: {exc}",
+            f"❌ Failed to load batches: {html.escape(str(exc))[:500]}" + diagnose_failure(exc, origin=True),
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Retry", callback_data="og_refresh_batches")]]),
         )
 
@@ -504,7 +526,8 @@ async def _show_dashboard(bot: Client, user_id: int, target_msg: Message, force_
     except Exception as exc:
         await _safe_edit(
             target_msg,
-            f"❌ Failed to load batch: {exc}",
+            f"❌ Failed to load batch: {html.escape(str(exc))[:500]}" + diagnose_failure(exc, origin=True),
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Batches", callback_data="og_batches")]]),
         )
 
@@ -542,12 +565,12 @@ async def _run_origin_engine(
 ) -> None:
     total = len(items)
     if total == 0:
-        return
+        return {"total": 0, "completed": 0, "failed": 0, "reasons": []}
     prefs = store.get_prefs(user_id)
     req_q = prefs["video_quality"]
     cancel_ev = threading.Event()
     _cancel_events[user_id] = cancel_ev
-    me = await bot.get_me()
+    me = await _get_bot_me(bot)
     bot_username = me.username or "bot"
 
     if total > 1:
@@ -569,8 +592,9 @@ async def _run_origin_engine(
                 if tid:
                     topic_index.append((sec_name, tid))
 
-    stats = {"completed": 0, "failed": 0, "skipped_drm": 0}
+    stats = {"completed": 0, "failed": 0}
     failed_items: list[tuple[str, dict[str, Any]]] = []
+    fail_reasons: list[tuple[str, str]] = []
     stat_lock = asyncio.Lock()
 
     async def _process_one(idx: int, sec_name: str, lec: dict[str, Any]) -> None:
@@ -635,6 +659,7 @@ async def _run_origin_engine(
                         )
 
                 store.add_history(user_id, final_title, sec_name, batch_name, media.get("quality") or q_lbl, "Completed")
+                mark_seen(user_id, [_item_key(lec, client.course_id)])
                 async with stat_lock:
                     stats["completed"] += 1
                 try:
@@ -648,30 +673,16 @@ async def _run_origin_engine(
                     except Exception:
                         pass
                     return
-                err_text = str(exc)
-                is_protected = any(
-                    marker in err_text.lower()
-                    for marker in ("drm protection", "incorrect aes key length", "sample-aes", "widevine")
-                )
-                if is_protected:
-                    store.add_history(user_id, title, sec_name, batch_name, q_lbl, "Skipped (Protected/DRM)")
-                    async with stat_lock:
-                        stats["skipped_drm"] += 1
-                    try:
-                        await status_msg.edit_text(
-                            f"⏭️ {title}\nSkipped (Protected / DRM-encrypted stream — continuing batch)"
-                        )
-                    except Exception:
-                        pass
-                else:
-                    store.add_history(user_id, title, sec_name, batch_name, q_lbl, "Failed")
-                    async with stat_lock:
-                        stats["failed"] += 1
-                        failed_items.append((sec_name, lec))
-                    try:
-                        await status_msg.edit_text(f"❌ {title}\nFailed: {exc}")
-                    except Exception:
-                        pass
+                store.add_history(user_id, title, sec_name, batch_name, q_lbl, "Failed")
+                async with stat_lock:
+                    stats["failed"] += 1
+                    failed_items.append((sec_name, lec))
+                    fail_reasons.append((title, str(exc)))
+                try:
+                    icon = "⚠️" if type(exc).__name__ == "UnsupportedStreamError" else "❌"
+                    await status_msg.edit_text(f"{icon} {html.escape(title)}\n⚠️ Error: {html.escape(str(exc))[:500]}" + diagnose_failure(exc, origin=True), parse_mode=ParseMode.HTML)
+                except Exception:
+                    pass
             finally:
                 shutil.rmtree(job_dir, ignore_errors=True)
 
@@ -693,13 +704,9 @@ async def _run_origin_engine(
             f"Batch: {batch_name}\nStatus: Completed"
         )
     else:
-        skipped_line = (
-            f"\nSkipped (Protected/DRM): {stats['skipped_drm']}" if stats["skipped_drm"] else ""
-        )
         done_text = (
             f"Download Summary\n{DIV}\nBatch: {batch_name}\n"
-            f"Total tasks: {total}\nCompleted tasks: {stats['completed']}\n"
-            f"Failed tasks: {stats['failed']}{skipped_line}"
+            f"Total tasks: {total}\nCompleted tasks: {stats['completed']}\nFailed tasks: {stats['failed']}"
         )
     rows: list[list[InlineKeyboardButton]] = []
     if failed_items:
@@ -728,6 +735,7 @@ async def _run_origin_engine(
                     await bot.send_message(tgt, idx_html[pos : pos + 3900], parse_mode=ParseMode.HTML, disable_web_page_preview=True)
                 except Exception:
                     pass
+    return {"total": total, "completed": stats["completed"], "failed": stats["failed"], "reasons": fail_reasons}
 
 
 async def _do_login_flow(bot: Client, user_id: int, chat_id: int, custom_domain: bool = False) -> None:
@@ -738,7 +746,11 @@ async def _do_login_flow(bot: Client, user_id: int, chat_id: int, custom_domain:
             raw_dom = (dom_msg.text or "").strip().rstrip("/")
             if not raw_dom.startswith(("http://", "https://")):
                 raw_dom = f"https://{raw_dom}"
-            base_url = raw_dom
+            _p = urllib.parse.urlparse(raw_dom)
+            if not _p.netloc or "." not in _p.netloc:
+                await bot.send_message(chat_id, "❌ Invalid site URL. Tap Login again to retry.", reply_markup=_welcome_kb())
+                return
+            base_url = f"{_p.scheme}://{_p.netloc}"
 
         email_msg = await bot.ask(chat_id, "📧 Send your registered **Email**:", timeout=120)
         email = (email_msg.text or "").strip()
@@ -778,19 +790,185 @@ async def _do_login_flow(bot: Client, user_id: int, chat_id: int, custom_domain:
     except Exception as exc:
         await bot.send_message(
             chat_id,
-            f"❌ Login Failed: {exc}",
+            f"❌ Login Failed: {html.escape(str(exc))[:500]}" + diagnose_failure(exc, origin=True),
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🔄 Retry Login", callback_data="og_login_origin")],
+                [InlineKeyboardButton("🔄 Retry Login", callback_data="og_login_custom" if custom_domain else "og_login_origin")],
                 [InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu")],
             ]),
         )
+
+
+# ───────────────────────── Auto / All-batches engine ─────────────────────────
+_auto_tasks: dict[int, asyncio.Task] = {}
+_scan_lock: dict[int, asyncio.Lock] = {}
+
+with store._lock:
+    store._conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS origin_seen (
+            user_id INTEGER NOT NULL, item_key TEXT NOT NULL, PRIMARY KEY (user_id, item_key)
+        );
+        CREATE TABLE IF NOT EXISTS origin_auto (
+            user_id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL DEFAULT 0,
+            hours REAL NOT NULL DEFAULT 24, enabled INTEGER NOT NULL DEFAULT 0, last_run INTEGER NOT NULL DEFAULT 0
+        );
+        """
+    )
+    store._conn.commit()
+
+
+def _item_key(lec: dict[str, Any], course_id: str = "") -> str:
+    return f"{lec.get('course_id') or course_id or ''}:{lec.get('id')}"
+
+
+def mark_seen(user_id: int, keys: list[str]) -> None:
+    with store._lock:
+        store._conn.executemany("INSERT OR IGNORE INTO origin_seen (user_id, item_key) VALUES (?, ?)", [(user_id, k) for k in keys])
+        store._conn.commit()
+
+
+def seen_keys(user_id: int) -> set[str]:
+    with store._lock:
+        return {r[0] for r in store._conn.execute("SELECT item_key FROM origin_seen WHERE user_id = ?", (user_id,))}
+
+
+def auto_get(user_id: int) -> Optional[dict[str, Any]]:
+    with store._lock:
+        r = store._conn.execute("SELECT * FROM origin_auto WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def auto_set(user_id: int, **kw: Any) -> None:
+    cur = auto_get(user_id) or {"user_id": user_id, "chat_id": 0, "hours": 24, "enabled": 0, "last_run": 0}
+    cur.update({k: v for k, v in kw.items() if v is not None})
+    with store._lock:
+        store._conn.execute(
+            "INSERT OR REPLACE INTO origin_auto (user_id, chat_id, hours, enabled, last_run) VALUES (?, ?, ?, ?, ?)",
+            (user_id, int(cur["chat_id"]), float(cur["hours"]), int(bool(cur["enabled"])), int(cur["last_run"])),
+        )
+        store._conn.commit()
+
+
+async def _scan_all(user_id: int) -> list[tuple[str, list[tuple[str, dict[str, Any]]]]]:
+    """Return [(batch_name, [(section, item), ...]), ...] for every enrolled batch (portal order)."""
+    client = await _get_client(user_id, force_refresh=True)
+    if not client:
+        raise RuntimeError("Active session expired. Please login again.")
+    lock = _scan_lock.setdefault(user_id, asyncio.Lock())
+    async with lock:
+        batches = await asyncio.to_thread(client.discover_batches)
+        if not batches:
+            raise RuntimeError("No course available for this account.")
+        original = client.course_id
+        out = []
+        try:
+            for b in batches:
+                client.course_id = b["id"]
+                cat = await asyncio.to_thread(client.scan_catalog)
+                bname = cat.get("batch_name") or b.get("title") or "Batch"
+                items = []
+                for sname, vs in (cat.get("sections") or {}).items():
+                    for v in vs:
+                        v.setdefault("course_id", b["id"])
+                        items.append((f"{bname[:40]} • {sname}"[:120], v))
+                out.append((bname, items))
+        finally:
+            client.course_id = original
+        return out
+
+
+async def _baseline(user_id: int) -> int:
+    data = await _scan_all(user_id)
+    keys = [_item_key(v) for _, items in data for _, v in items]
+    mark_seen(user_id, keys)
+    return len(keys)
+
+
+async def _report_owner(bot: Client, user_id: int, text: str) -> None:
+    for tgt in {OWNER, user_id}:
+        try:
+            for pos in range(0, len(text), 3900):
+                await bot.send_message(tgt, text[pos:pos + 3900], parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        except Exception:
+            pass
+
+
+async def run_all_batches(bot: Client, user_id: int, control_chat_id: int, upload_chat_id: int,
+                          only_new: bool = True, label: str = "Saare Batches") -> None:
+    started = time.time()
+    try:
+        data = await _scan_all(user_id)
+    except Exception as exc:
+        await _report_owner(bot, user_id, f"❌ <b>{label}: portal scan fail</b>\n{html.escape(str(exc))[:400]}" + diagnose_failure(exc, origin=True))
+        return
+    seen = seen_keys(user_id) if only_new else set()
+    lines, tot_up, tot_fail, all_reasons = [], 0, 0, []
+    for bname, items in data:
+        todo = [(s, v) for s, v in items if _item_key(v) not in seen]
+        if not todo:
+            lines.append(f"✅ {html.escape(bname)}: kuch naya nahi")
+            continue
+        res = await _run_origin_engine(bot, user_id, control_chat_id, upload_chat_id, todo, bname) or {}
+        if user_id in _cancel_events and _cancel_events[user_id].is_set():
+            lines.append("🛑 User ne Stop kiya.")
+            break
+        tot_up += res.get("completed", 0)
+        tot_fail += res.get("failed", 0)
+        all_reasons += res.get("reasons", [])
+        lines.append(f"📚 {html.escape(bname)}: {len(todo)} naye → ✅ {res.get('completed', 0)} | ❌ {res.get('failed', 0)}")
+    mins = (time.time() - started) / 60
+    rep = [f"📊 <b>{label} — Report</b>", DIV, *lines, DIV,
+           f"✅ Uploaded: {tot_up} | ❌ Failed: {tot_fail} | ⏱ {mins:.0f} min"]
+    if all_reasons:
+        rep.append("\n<b>Fail kyu hue:</b>")
+        for t, e in all_reasons[:10]:
+            rep.append(
+                f"\n🎬 <b>{html.escape(t[:60])}</b>\n"
+                f"⚠️ Error: <code>{html.escape(str(e))[:200]}</code>"
+                + diagnose_failure(e, origin=True)
+            )
+        if len(all_reasons) > 10:
+            rep.append(f"\n…aur {len(all_reasons) - 10} fail. 🔄 Retry Failed Tasks dabao.")
+    await _report_owner(bot, user_id, "\n".join(rep))
+
+
+async def _auto_loop(bot: Client, user_id: int) -> None:
+    while True:
+        a = auto_get(user_id)
+        if not a or not a["enabled"]:
+            return
+        wait = a["last_run"] + a["hours"] * 3600 - time.time()
+        if wait > 0:
+            await asyncio.sleep(min(wait, 600))
+            continue
+        auto_set(user_id, last_run=int(time.time()))
+        try:
+            await run_all_batches(bot, user_id, user_id, int(a["chat_id"]) or user_id, only_new=True, label="🤖 Auto Check")
+        except Exception as exc:
+            await _report_owner(bot, user_id, f"⚠️ Auto check error: {html.escape(str(exc))[:300]}")
+
+
+def _start_auto(bot: Client, user_id: int) -> None:
+    t = _auto_tasks.get(user_id)
+    if t and not t.done():
+        return
+    _auto_tasks[user_id] = asyncio.create_task(_auto_loop(bot, user_id))
+
+
+def start_origin_auto(bot: Client) -> None:
+    """Call after bot.start(): resumes every saved auto-mode user."""
+    with store._lock:
+        uids = [r[0] for r in store._conn.execute("SELECT user_id FROM origin_auto WHERE enabled = 1")]
+    for uid in uids:
+        _start_auto(bot, uid)
 
 
 def register_origin_handlers(bot: Client) -> None:
     """Attach all Origin Coaching / Graphy commands & callbacks to the Pyrogram bot."""
 
     async def cmd_origin(client: Client, m: Message) -> None:
-        me = await client.get_me()
+        me = await _get_bot_me(client)
         if not _is_auth(m.from_user.id, me.username or ""):
             return
         if store.get_active_account(m.from_user.id):
@@ -802,8 +980,61 @@ def register_origin_handlers(bot: Client) -> None:
                 reply_markup=_welcome_kb(),
             )
 
-    async def cmd_odebug(client: Client, m: Message) -> None:
+    async def cmd_oauto(client: Client, m: Message) -> None:
         me = await client.get_me()
+        uid = m.from_user.id
+        if not _is_auth(uid, me.username or ""):
+            return
+        args = (m.text or "").split()[1:]
+        sub = (args[0].lower() if args else "status")
+        if sub == "off":
+            auto_set(uid, enabled=False)
+            t = _auto_tasks.pop(uid, None)
+            if t:
+                t.cancel()
+            await m.reply_text("🛑 Auto mode OFF.")
+            return
+        if sub == "on":
+            if not store.get_active_account(uid):
+                await m.reply_text("Pehle /origin se login karo.")
+                return
+            hours = 24.0
+            if len(args) > 1:
+                try:
+                    hours = max(0.5, float(args[1]))
+                except ValueError:
+                    pass
+            upload_all = len(args) > 2 and args[2].lower() == "all"
+            gc = int(store.get_prefs(uid).get("target_chat_id") or 0)
+            target = gc if gc < 0 else m.chat.id
+            auto_set(uid, enabled=True, chat_id=target, hours=hours)
+            if not upload_all:
+                w = await m.reply_text("⏳ Portal scan kar raha hoon (purane lectures 'seen' mark honge, sirf NAYE upload honge)...")
+                try:
+                    n = await _baseline(uid)
+                    await w.edit_text(f"✅ {n} purane items mark ho gaye.")
+                except Exception as exc:
+                    await w.edit_text(f"⚠️ Baseline fail: {exc}")
+            _start_auto(client, uid)
+            await m.reply_text(
+                f"🤖 Auto mode ON\n{DIV}\n⏰ Har {hours:g} ghante portal check\n📤 Upload: {target}\n"
+                f"📊 Report: Owner ko\n{DIV}\nBand karne ke liye: /oauto off"
+            )
+            return
+        a = auto_get(uid)
+        if a and a["enabled"]:
+            last = time.strftime("%d %b %H:%M", time.localtime(a["last_run"])) if a["last_run"] else "abhi nahi"
+            await m.reply_text(f"🤖 Auto: ON | Har {a['hours']:g} ghante | Upload: {a['chat_id']} | Last check: {last}")
+        else:
+            await m.reply_text(
+                "🤖 Auto: OFF\n\n<b>Use:</b>\n<code>/oauto on</code> → har 24 ghante naye lecture upload (ya <code>/oauto on 12</code> = 12 ghante)\n"
+                "<code>/oauto on 24 all</code> → purane bhi sab upload + aage naye\n<code>/oauto off</code> → band\n\n"
+                "Upload Origin Settings wale saved GC me hoga (nahi hai to isi chat me).",
+                parse_mode=ParseMode.HTML,
+            )
+
+    async def cmd_odebug(client: Client, m: Message) -> None:
+        me = await _get_bot_me(client)
         if not _is_auth(m.from_user.id, me.username or ""):
             return
         oc = await _get_client(m.from_user.id)
@@ -821,13 +1052,22 @@ def register_origin_handlers(bot: Client) -> None:
             except Exception as e:
                 snip = f"ERR: {e}"
             bs = oc.discover_batches()
-            return f"Batches ({len(bs)}):\n" + "\n".join(f"- {b['title']}" for b in bs) + f"\n\n/s/mycourses/get:\n{snip}"
+            dom = ""
+            if bs:
+                try:
+                    th = oc._http_get_bytes(f"{oc.base_url}/s/courses/{bs[0]['id']}/take", headers=hdrs, timeout=15).decode("utf-8", "ignore")
+                    ms = list(re.finditer(r"<div\s+[^>]*class=[\"'][^\"']*\b(courseItem|courseSubItem)\b", th))
+                    dom = f"items={len(ms)}\n" + "\n---\n".join(th[x.start():x.start() + 700] for x in ms[:3])
+                except Exception as e:
+                    dom = f"ERR: {e}"
+            return (f"Batches ({len(bs)}):\n" + "\n".join(f"- {b['title']}" for b in bs)
+                    + f"\n\n/s/mycourses/get:\n{snip[:300]}\n\n/take DOM sample:\n{dom}")
         rep = await asyncio.to_thread(_run)
-        await status.edit_text(rep[:4000])
+        await status.edit_text(rep[:4000], parse_mode=ParseMode.DISABLED)
 
     async def on_origin_callback(client: Client, cq: CallbackQuery) -> None:
         user_id = cq.from_user.id
-        me = await client.get_me()
+        me = await _get_bot_me(client)
         if not _is_auth(user_id, me.username or ""):
             await cq.answer("Not authorized.", show_alert=True)
             return
@@ -835,6 +1075,106 @@ def register_origin_handlers(bot: Client) -> None:
         data = cq.data or ""
         msg = cq.message
         st = _ustate(user_id)
+
+        if data == "og_tools":
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎬 Download Direct Video / HLS", callback_data="og_tool_video")],
+                [InlineKeyboardButton("🔓 Unlock PDF (Known Password)", callback_data="og_tool_pdf")],
+                [InlineKeyboardButton("🔙 Back", callback_data="og_batches" if store.get_active_account(user_id) else "og_open")],
+            ])
+            await _safe_edit(
+                msg,
+                f"🧰 Origin Media Tools\n{DIV}\n"
+                "• Direct public MP4 / standard non-DRM M3U8 downloader\n"
+                "• PDF unlock using a password you already have\n\n"
+                "DRM/protected streams aur unknown-password PDFs supported nahi hain.",
+                reply_markup=kb,
+            )
+            return
+
+        if data == "og_tool_video":
+            os.makedirs(WORK_ROOT, exist_ok=True)
+            work_dir = tempfile.mkdtemp(prefix=f"origin_tool_video_{user_id}_", dir=WORK_ROOT)
+            status = None
+            try:
+                url_msg = await client.ask(
+                    msg.chat.id,
+                    "🎬 Send direct public .mp4 or standard non-DRM .m3u8 URL (120 sec timeout):",
+                    timeout=120,
+                )
+                media_url = (url_msg.text or "").strip()
+                status = await client.send_message(msg.chat.id, "⏳ Checking link and downloading video...")
+                path, title = await asyncio.to_thread(download_public_video, media_url, work_dir)
+                size = os.path.getsize(path)
+                caption = f"🎬 <b>{html.escape(title[:180])}</b>\n<code>{size / (1024 * 1024):.1f} MB</code>"
+                try:
+                    await client.send_video(
+                        msg.chat.id, video=path, caption=caption,
+                        parse_mode=ParseMode.HTML, supports_streaming=True,
+                    )
+                except Exception:
+                    await client.send_document(
+                        msg.chat.id, document=path, caption=caption,
+                        parse_mode=ParseMode.HTML,
+                    )
+                try:
+                    await status.delete()
+                except Exception:
+                    pass
+            except asyncio.TimeoutError:
+                await client.send_message(msg.chat.id, "⏱️ Video tool timed out. Open Video / PDF Tools to retry.")
+            except Exception as exc:
+                await client.send_message(msg.chat.id, f"❌ Video download failed: {html.escape(str(exc))}", parse_mode=ParseMode.HTML)
+            finally:
+                if status:
+                    try:
+                        await status.delete()
+                    except Exception:
+                        pass
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        if data == "og_tool_pdf":
+            os.makedirs(WORK_ROOT, exist_ok=True)
+            work_dir = tempfile.mkdtemp(prefix=f"origin_tool_pdf_{user_id}_", dir=WORK_ROOT)
+            try:
+                pdf_msg = await client.ask(
+                    msg.chat.id,
+                    "📄 Send the PDF document (maximum 100 MB):",
+                    filters=filters.document,
+                    timeout=120,
+                )
+                doc = pdf_msg.document
+                if not doc or not (doc.file_name or "").lower().endswith(".pdf"):
+                    raise ValueError("Please .pdf document hi upload karein.")
+                if doc.file_size and doc.file_size > MAX_PDF_BYTES:
+                    raise ValueError("PDF 100 MB limit se badi hai.")
+                source_path = await pdf_msg.download(file_name=os.path.join(work_dir, "source.pdf"))
+                if not source_path or not os.path.isfile(source_path):
+                    raise RuntimeError("PDF download nahi ho saki.")
+                pass_msg = await client.ask(
+                    msg.chat.id,
+                    "🔑 PDF ka existing password bhejein. Password message auto-delete hoga:",
+                    timeout=120,
+                )
+                password = (pass_msg.text or "").strip()
+                try:
+                    await pass_msg.delete()
+                except Exception:
+                    pass
+                output_path = os.path.join(work_dir, "unlocked.pdf")
+                await asyncio.to_thread(unlock_pdf_file, source_path, password, output_path)
+                await client.send_document(
+                    msg.chat.id, document=output_path,
+                    caption="✅ Unlocked PDF copy ready.",
+                )
+            except asyncio.TimeoutError:
+                await client.send_message(msg.chat.id, "⏱️ PDF tool timed out. Open Video / PDF Tools to retry.")
+            except Exception as exc:
+                await client.send_message(msg.chat.id, f"❌ PDF unlock failed: {html.escape(str(exc))}", parse_mode=ParseMode.HTML)
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
 
         if data == "og_open":
             if store.get_active_account(user_id):
@@ -938,6 +1278,14 @@ def register_origin_handlers(bot: Client) -> None:
                     document=tp,
                     caption=f"📄 {bname}\n📚 Sections: {len(sec_map)}\n🎬 Lectures: {el} | 📄 PDFs: {ep}\n📦 Total Links: {len(lines)}",
                 )
+            return
+
+        if data == "og_all_batches":
+            prefs = store.get_prefs(user_id)
+            gc = int(prefs.get("target_chat_id") or 0)
+            target = gc if gc < 0 else msg.chat.id
+            await _safe_edit(msg, f"🚀 Saare batches A-Z shuru...\nUpload: {target}\n(Jo pehle upload ho chuka woh skip hoga)")
+            asyncio.create_task(run_all_batches(client, user_id, msg.chat.id, target, only_new=True, label="Saare Batches A-Z"))
             return
 
         if data == "og_confirm_full":
@@ -1163,11 +1511,11 @@ def register_origin_handlers(bot: Client) -> None:
             p = store.get_prefs(user_id)
             kb = InlineKeyboardMarkup([
                 [InlineKeyboardButton(f"🎬 Video Quality: {p['video_quality']}", callback_data="og_qual_menu")],
-                [InlineKeyboardButton(f"✍️ Extracted By: {p['extracted_by'][:20]}", callback_data="og_set_by")],
+                [InlineKeyboardButton(f"✍️ Extracted By: {_clean_by(p['extracted_by'])[:20]}", callback_data="og_set_by")],
                 [InlineKeyboardButton("👤 Linked Accounts", callback_data="og_accounts")],
                 [InlineKeyboardButton("🔙 Back to Batches", callback_data="og_batches")],
             ])
-            await _safe_edit(msg, f"⚙️ Origin / Graphy Settings\n{DIV}\nQuality: {p['video_quality']}\nExtracted By: {p['extracted_by']}\n{DIV}", reply_markup=kb)
+            await _safe_edit(msg, f"⚙️ Origin / Graphy Settings\n{DIV}\nQuality: {p['video_quality']}\nExtracted By: {_clean_by(p['extracted_by'])}\n{DIV}", reply_markup=kb)
             return
 
         if data == "og_qual_menu":
@@ -1187,14 +1535,17 @@ def register_origin_handlers(bot: Client) -> None:
         if data == "og_set_by":
             try:
                 ans = await client.ask(msg.chat.id, "✍️ Send new **Extracted By** name:", timeout=90)
-                val = (ans.text or "").strip()
-                if val:
-                    store.update_prefs(user_id, extracted_by=val, footer_label=f"➥ 🌷 {val} 🌷")
-                    await client.send_message(msg.chat.id, f"✅ Extracted By updated to **{val}**.")
+                raw = (ans.text or "").strip()
+                val = _clean_by(raw)
+                if raw and val == _clean_by("") and raw.strip("➥🌷 ").strip() != val:
+                    await client.send_message(msg.chat.id, "❌ Sirf naam bhejo (1 line, max 40 letters). Default rakha gaya.")
+                store.update_prefs(user_id, extracted_by=val, footer_label=f"➥ 🌷 {val} 🌷")
+                await client.send_message(msg.chat.id, f"✅ Extracted By: ➥ 🌷 {val} 🌷", parse_mode=ParseMode.DISABLED)
             except asyncio.TimeoutError:
                 pass
             return
 
     bot.add_handler(MessageHandler(cmd_origin, filters.command(["origin", "ologin"])))
     bot.add_handler(MessageHandler(cmd_odebug, filters.command("odebug")))
+    bot.add_handler(MessageHandler(cmd_oauto, filters.command("oauto")))
     bot.add_handler(CallbackQueryHandler(on_origin_callback, filters.regex(r"^og_")))

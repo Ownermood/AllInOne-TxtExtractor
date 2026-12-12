@@ -1,9 +1,13 @@
 import html as _html
+import json as _json
+import asyncio
 import os
-import requests
 import subprocess
+
+# PW player token for .txt → .html links (set PW_TOKEN in .env if you use it)
+your_working_token = os.environ.get("PW_TOKEN", "")
 from vars import CREDIT
-from pyrogram import Client, filters
+from pyrogram import Client
 from pyrogram.types import Message
 
 #==================================================================================================================================
@@ -35,8 +39,7 @@ def categorize_urls(urls):
 
         elif "d1d34p8vz63oiq.cloudfront.net/" in url:
             vid_id = url.split("/")[-2]
-            pw_token = os.environ.get("PW_TOKEN", "")
-            new_url = f"https://anonymouspwplayer-0e5a3f512dec.herokuapp.com/pw?url={url}&token={pw_token}"
+            new_url = f"https://anonymouspwplayer-0e5a3f512dec.herokuapp.com/pw?url={url}&token={your_working_token}"
             videos.append((name, new_url))
                     
         elif "youtube.com/embed" in url:
@@ -44,9 +47,9 @@ def categorize_urls(urls):
             new_url = f"https://www.youtube.com/watch?v={yt_id}"
             videos.append((name, new_url))
 
-        elif ".m3u8" in url:
+        elif ".m3u8" in url.lower():
             videos.append((name, url))
-        elif ".mp4" in url:
+        elif ".mp4" in url.lower():
             videos.append((name, url))
         elif "pdf" in url.lower():
             pdfs.append((name, url))
@@ -59,14 +62,13 @@ def categorize_urls(urls):
 
 # Function to generate HTML file with Video.js player
 def generate_html(file_name, videos, pdfs, others):
-    file_name_without_extension = _html.escape(os.path.splitext(file_name)[0])
+    file_name_without_extension = os.path.splitext(file_name)[0]
 
-    def _js_url(u: str) -> str:
-        return _html.escape(u.replace("\\", "\\\\").replace("'", "\\'"), quote=True)
-
-    video_links = "".join(f'<a href="#" onclick="playVideo(\'{_js_url(url)}\')">{_html.escape(name)}</a>' for name, url in videos)
-    pdf_links = "".join(f'<a href="{_html.escape(url, quote=True)}" target="_blank">{_html.escape(name)}</a>' for name, url in pdfs)
-    other_links = "".join(f'<a href="{_html.escape(url, quote=True)}" target="_blank">{_html.escape(name)}</a>' for name, url in others)
+    # Escape names/links from the TXT so a crafted line can't inject script into the page.
+    _e = _html.escape
+    video_links = "".join(f'<a href="#" onclick="playVideo({_e(_json.dumps(url))})">{_e(name)}</a>' for name, url in videos)
+    pdf_links = "".join(f'<a href="{_e(url)}" target="_blank">{_e(name)}</a>' for name, url in pdfs)
+    other_links = "".join(f'<a href="{_e(url)}" target="_blank">{_e(name)}</a>' for name, url in others)
 
     html_template = f"""
 <!DOCTYPE html>
@@ -430,8 +432,7 @@ def generate_html(file_name, videos, pdfs, others):
 
 # Function to download video using FFmpeg
 def download_video(url, output_path):
-    command = f"ffmpeg -i {url} -c copy {output_path}"
-    subprocess.run(command, shell=True, check=True)
+    subprocess.run(["ffmpeg", "-i", url, "-c", "copy", output_path], check=True)
 
 
 
@@ -441,44 +442,31 @@ def download_video(url, output_path):
 async def html_handler(bot: Client, message: Message):
     editable = await message.reply_text("𝐖𝐞𝐥𝐜𝐨𝐦𝐞! 𝐏𝐥𝐞𝐚𝐬𝐞 𝐮𝐩𝐥𝐨𝐚𝐝 𝐚 .𝐭𝐱𝐭 𝐟𝐢𝐥𝐞 𝐜𝐨𝐧𝐭𝐚𝐢𝐧𝐢𝐧𝐠 𝐔𝐑𝐋𝐬.✓")
     try:
-        input_msg: Message = await bot.listen(editable.chat.id, timeout=120)
-    except Exception:
-        await editable.edit("⏱️ Timeout! Please run `/t2h` again.")
+        input: Message = await bot.listen(editable.chat.id, timeout=120)
+    except asyncio.TimeoutError:
+        await editable.edit_text("⌛ No file received. Send /t2h again when ready.")
         return
-
-    if not input_msg.document or not (input_msg.document.file_name or "").lower().endswith(".txt"):
-        await message.reply_text("**• Invalid file input. Please send a `.txt` file.**")
+    if input.document and (input.document.file_name or "").lower().endswith('.txt'):
+        file_path = await input.download()
+        file_name, ext = os.path.splitext(os.path.basename(file_path))
+        b_name = file_name.replace('_', ' ')
+    else:
+        await message.reply_text("**• Invalid file input.**")
         return
+           
+    with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        file_content = f.read()
 
-    file_path = await input_msg.download()
-    file_name, _ext = os.path.splitext(os.path.basename(file_path))
-    b_name = file_name.replace("_", " ")
-    html_file_path = os.path.splitext(file_path)[0] + ".html"
+    urls = extract_names_and_urls(file_content)
 
-    try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-            file_content = f.read()
+    videos, pdfs, others = categorize_urls(urls)
 
-        urls = extract_names_and_urls(file_content)
-        videos, pdfs, others = categorize_urls(urls)
-        html_content = generate_html(file_name, videos, pdfs, others)
+    html_content = generate_html(file_name, videos, pdfs, others)
+    html_file_path = file_path.replace(".txt", ".html")
+    with open(html_file_path, "w", encoding="utf-8") as f:
+        f.write(html_content)
 
-        with open(html_file_path, "w", encoding="utf-8") as f:
-            f.write(html_content)
-
-        try:
-            await editable.delete()
-        except Exception:
-            pass
-        await message.reply_document(
-            document=html_file_path,
-            caption=f"✅𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞!\n<blockquote><b>`{b_name}`</b></blockquote>\n❖**Open in Chrome.**\n\n🌟**Extracted By : {CREDIT}**",
-        )
-    finally:
-        for p in (file_path, html_file_path):
-            if p and os.path.exists(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+    await message.reply_document(document=html_file_path, caption=f"✅𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞!\n<blockquote><b>`{b_name}`</b></blockquote>\n❖**Open in Chrome.**\n\n🌟**Extracted By : {CREDIT}**")
+    os.remove(file_path)
+    os.remove(html_file_path)
     

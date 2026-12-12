@@ -25,12 +25,6 @@ DEFAULT_QUALITY: str = os.getenv("DEFAULT_QUALITY", "480p").strip() or "480p"
 DEFAULT_COURSE_ID: str = os.getenv("ORIGIN_COURSE_ID", "69479521f7af6805fa241228").strip()
 DOWNLOAD_WORKERS: int = max(8, int(os.getenv("DOWNLOAD_WORKERS", "48") or "48"))
 CATALOG_WORKERS: int = max(8, int(os.getenv("CATALOG_WORKERS", "24") or "24"))
-USER_AGENT: str = (
-    os.getenv(
-        "ORIGIN_USER_AGENT",
-        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-    ).strip()
-)
 
 
 def is_valid_image(path: Optional[str]) -> bool:
@@ -81,6 +75,13 @@ def download_valid_thumbnail(url: str, dest_path: str, opener: Any = None) -> Op
     return None
 
 BASE = "https://www.origincoaching.co.in"
+
+
+class UnsupportedStreamError(RuntimeError):
+    """Stream uses a key format this bot does not handle; no point trying fallbacks."""
+
+
+USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
 AUDIO_VARIANT = "hls_audio_.m3u8"
 HEX24_RE = re.compile(r"^[0-9a-fA-F]{24}$")
 
@@ -138,6 +139,8 @@ class OriginClient:
         self.base_url = clean_base
         self._auth_lock = threading.RLock()
         self._apk_key_cache: dict[str, bytes] = {}
+        self._last_auth = 0.0
+        self._tl = threading.local()
         self.opener: Any = self._authenticate()
         self.auth_token = self._fetch_auth_token()
         if self.course_id:
@@ -160,7 +163,8 @@ class OriginClient:
                 sess.mount("https://", adapter)
                 sess.mount("http://", adapter)
                 sess.headers.update({"User-Agent": ua, "Referer": referer})
-                sess.get(f"{self.base_url}/t/public/login?v3&type=phoneOtp&url=", timeout=20)
+                first = sess.get(f"{self.base_url}/t/public/login?v3&type=phoneOtp&url=", timeout=20)
+                self._adopt_site_host(getattr(first, "url", "") or "")
                 resp = sess.post(
                     f"{self.base_url}/s/authenticate",
                     data={
@@ -179,7 +183,9 @@ class OriginClient:
                 cj = http.cookiejar.CookieJar()
                 op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
                 op.addheaders = [("User-Agent", ua), ("Referer", referer)]
-                op.open(f"{self.base_url}/t/public/login?v3&type=phoneOtp&url=", timeout=20).read()
+                first_obj = op.open(f"{self.base_url}/t/public/login?v3&type=phoneOtp&url=", timeout=20)
+                first_obj.read()
+                self._adopt_site_host(getattr(first_obj, "geturl", lambda: "")() or "")
                 resp_obj = op.open(
                     urllib.request.Request(
                         f"{self.base_url}/s/authenticate",
@@ -221,16 +227,70 @@ class OriginClient:
             ):
                 raise RuntimeError("Invalid email or password.")
 
+            # The site answers a wrong password with its login page, not an error,
+            # so ask for the profile page: a signed-out session is sent back to login.
+            if self._lands_on_login(client_obj, f"{self.base_url}/t/u/myprofile"):
+                raise RuntimeError("Login rejected by the site: wrong email or password.")
+
+            self._last_auth = time.time()
             return client_obj
 
-    def _http_get_bytes(self, url: str, headers: Optional[dict[str, str]] = None, timeout: int = 20) -> bytes:
+    @staticmethod
+    def _is_login_url(url: str) -> bool:
+        return "/public/login" in (url or "").lower()
+
+    def _adopt_site_host(self, final_url: str) -> None:
+        """Use the host the site redirected to (example.com -> www.example.com).
+
+        A POST sent to the old host is redirected as a GET and the login is lost."""
+        parsed = urllib.parse.urlparse(final_url or "")
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return
+        cur = urllib.parse.urlparse(self.base_url)
+        bare = lambda host: (host or "").lower().removeprefix("www.")
+        if bare(parsed.netloc) != bare(cur.netloc):
+            return  # only follow www / https changes on the same site
+        new_base = f"{parsed.scheme}://{parsed.netloc}"
+        if new_base.lower() != self.base_url.lower():
+            self.base_url = new_base
+
+    def _lands_on_login(self, client_obj: Any, url: str) -> bool:
+        try:
+            if hasattr(client_obj, "get"):
+                final_url = client_obj.get(url, timeout=20).url or ""
+            else:
+                r = client_obj.open(url, timeout=20)
+                r.read()
+                final_url = r.geturl() or ""
+        except Exception:
+            return False  # network trouble is not proof of a wrong password
+        return self._is_login_url(final_url)
+
+    def _http_get_once(self, url: str, headers: Optional[dict[str, str]], timeout: int) -> tuple[bytes, str]:
         op = self.opener
         if hasattr(op, "get"):
             resp = op.get(url, headers=headers or {}, timeout=timeout)
             resp.raise_for_status()
-            return resp.content
+            return resp.content, (resp.url or "")
         req = urllib.request.Request(url, headers=headers or {})
-        return op.open(req, timeout=timeout).read()
+        r = op.open(req, timeout=timeout)
+        return r.read(), (r.geturl() or "")
+
+    def _http_get_bytes(self, url: str, headers: Optional[dict[str, str]] = None, timeout: int = 20) -> bytes:
+        body, final_url = self._http_get_once(url, headers, timeout)
+        # Session expired: the site sends us to its login page. Sign in again once and retry.
+        if self._is_login_url(final_url) and not self._is_login_url(url) and not getattr(self._tl, "busy", False):
+            self._tl.busy = True
+            try:
+                with self._auth_lock:
+                    if time.time() - self._last_auth > 30:  # other threads may have just done it
+                        self._reauthenticate()
+                body, final_url = self._http_get_once(url, headers, timeout)
+            finally:
+                self._tl.busy = False
+            if self._is_login_url(final_url):
+                raise RuntimeError("Origin session expired and login again failed. Please login again.")
+        return body
 
     def _reauthenticate(self) -> None:
         with self._auth_lock:
@@ -271,15 +331,9 @@ class OriginClient:
         m = re.search(r'apkId\s*=\s*["\']([0-9a-fA-F]+)["\']', html_doc)
         if not m:
             raise RuntimeError("Unable to verify course access (apkId not found).")
-        hex_str = m.group(1)
-        key = bytes.fromhex(hex_str[32:]) if len(hex_str) >= 64 else bytes.fromhex(hex_str[:32])
-        iv_half = bytes.fromhex(hex_str[:32]) if len(hex_str) >= 32 else b""
-        full_bytes = bytes.fromhex(hex_str) if len(hex_str) % 2 == 0 else b""
+        key = bytes.fromhex(m.group(1)[32:])
         with self._auth_lock:
             self._apk_key_cache[cid] = key
-            if not hasattr(self, "_apk_meta_cache"):
-                self._apk_meta_cache = {}
-            self._apk_meta_cache[cid] = (iv_half, full_bytes)
         return key
 
     def _fetch_auth_token(self) -> str:
@@ -726,6 +780,45 @@ class OriginClient:
         return OriginClient._unpad_pkcs7(raw).decode("utf-8", "ignore")
 
     @staticmethod
+    def _dom_item_title(tag: str, chunk: str) -> str:
+        """Best-effort title for one Graphy/Spayee courseItem DOM node."""
+        def _clean(raw: str) -> str:
+            txt = re.sub(r"<[^>]+>", " ", raw or "")
+            return html_lib.unescape(re.sub(r"\s+", " ", txt)).strip()
+
+        junk = {"", "video", "pdf", "lecture", "untitled", "label", "liveclass", "play", "locked", "new"}
+        dur_re = re.compile(r"^\(?\d{1,2}(:\d{2}){1,2}\)?$|^\d+\s*(min|mins|sec|hr|hrs)$", re.I)
+
+        def _ok(t: str) -> bool:
+            return bool(t) and t.lower() not in junk and not dur_re.match(t) and len(t) <= 300
+
+        # 1. attributes on the item tag itself
+        for attr in ("data-title", "data-name", "title", "aria-label", "data-label"):
+            m = re.search(attr + r"""\s*=\s*(["'])(.*?)\1""", tag, re.I | re.S)
+            if m and _ok(_clean(m.group(2))):
+                return _clean(m.group(2))
+        # 2. any element whose class mentions title / name / heading
+        for m in re.finditer(
+            r"""<(\w+)[^>]*class=["'][^"']*(?:title|name|heading|label)[^"']*["'][^>]*>(.*?)</\1>""",
+            chunk, re.I | re.S,
+        ):
+            t = _clean(m.group(2))
+            if _ok(t):
+                return t
+        # 3. same attributes on inner elements (links / spans)
+        for attr in ("data-title", "title", "aria-label"):
+            m = re.search(attr + r"""\s*=\s*(["'])(.*?)\1""", chunk, re.I | re.S)
+            if m and _ok(_clean(m.group(2))):
+                return _clean(m.group(2))
+        # 4. first meaningful visible text in the node
+        body = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", chunk, flags=re.I | re.S)
+        for piece in re.split(r"<[^>]+>", body):
+            t = html_lib.unescape(re.sub(r"\s+", " ", piece)).strip()
+            if _ok(t) and len(t) >= 2:
+                return t
+        return ""
+
+    @staticmethod
     def _parse_take_html_outline(
         html_doc: str,
         target_cid: str,
@@ -743,6 +836,7 @@ class OriginClient:
         sections: dict[str, list[dict[str, Any]]] = {}
         cur_section = "General Lectures"
         seen_ids: set[str] = set()
+        sec_counts: dict[str, int] = {}
 
         for idx, m in enumerate(matches):
             tag = m.group(0)
@@ -758,15 +852,7 @@ class OriginClient:
             item_id = id_m.group(1).strip()
             item_type = type_m.group(1).strip().lower()
 
-            title_m = re.search(
-                r"""<div[^>]*class=["'][^"']*\btitle\b[^"']*["'][^>]*>(.*?)</div>""",
-                chunk,
-                re.IGNORECASE | re.DOTALL,
-            )
-            title = ""
-            if title_m:
-                raw_t = re.sub(r"<[^>]+>", " ", title_m.group(1))
-                title = html_lib.unescape(re.sub(r"\s+", " ", raw_t)).strip()
+            title = OriginClient._dom_item_title(tag, chunk)
 
             if item_type == "label":
                 if title:
@@ -781,8 +867,11 @@ class OriginClient:
                 continue
             seen_ids.add(norm_id)
 
+            # top-level items (not inside a label/accordion) belong to "General Lectures"
             sec_name = cur_section if kind == "courseSubItem" else "General Lectures"
-            final_title = title or f"Lecture {len(seen_ids)}"
+            sec_counts[sec_name] = sec_counts.get(sec_name, 0) + 1
+            kind_word = "PDF" if item_type == "pdf" else "Lecture"
+            final_title = title or f"{kind_word} {sec_counts[sec_name]}"
             sections.setdefault(sec_name, []).append(
                 {
                     "id": norm_id,
@@ -1422,167 +1511,76 @@ class OriginClient:
             return True
         return False
 
-    @classmethod
-    def _extract_16b_key_variants(cls, blob: bytes) -> list[bytes]:
-        """Extract possible 16-byte AES-128 keys from a decrypted/decoded buffer."""
-        out: list[bytes] = []
-        if not blob:
-            return out
-        if len(blob) == 16:
-            out.append(blob)
-            return out
-        # Try PKCS7 unpad first
-        unpadded = cls._unpad_pkcs7(blob)
-        for view in (blob, unpadded):
-            if not view:
-                continue
-            if len(view) == 16:
-                out.append(view)
-            s = view.strip()
-            if len(s) == 32 and re.fullmatch(rb"[0-9a-fA-F]{32}", s):
-                try:
-                    out.append(bytes.fromhex(s.decode("ascii")))
-                except Exception:
-                    pass
-            elif len(s) in (22, 24) and re.fullmatch(rb"[A-Za-z0-9+/=_-]+", s):
-                try:
-                    dec = base64.b64decode(s + b"=" * ((4 - len(s) % 4) % 4))
-                    if len(dec) == 16:
-                        out.append(dec)
-                except Exception:
-                    pass
-        return out
-
-    @classmethod
-    def _candidate_keys_from_bytes(
-        cls,
-        apk_key: bytes,
-        f: bytes,
-        apk_iv: bytes = b"",
-        apk_full: bytes = b"",
-        _depth: int = 0,
-    ) -> list[bytes]:
+    @staticmethod
+    def _candidate_keys_from_bytes(apk_key: bytes, f: bytes) -> list[bytes]:
         cands: list[bytes] = []
         if not f:
             return cands
         if len(f) == 16:
-            return [f]
-
+            cands.append(f)
+            return cands
+        # Newer Graphy servers return the wrapped key as text: base64 (48 bytes -> 64 chars)
+        # or hex. Decode it first and run the normal unwrap on the raw bytes.
+        txt = f.strip()
+        decoded: list[bytes] = []
+        if len(txt) in (64, 96, 128) and re.fullmatch(rb"[0-9a-fA-F]+", txt):
+            try:
+                decoded.append(bytes.fromhex(txt.decode("ascii")))
+            except ValueError:
+                pass
+        if len(txt) >= 22 and re.fullmatch(rb"[A-Za-z0-9+/=_-]+", txt):
+            try:
+                b = base64.b64decode(txt.replace(b"-", b"+").replace(b"_", b"/") + b"=" * (-len(txt) % 4))
+                if len(b) in (16, 32, 48, 64):
+                    decoded.append(b)
+            except Exception:
+                pass
+        for d in decoded:
+            if d != f:
+                cands.extend(OriginClient._candidate_keys_from_bytes(apk_key, d))
+        # 32-char ASCII hex key
         stripped = f.strip()
-
-        # 1. JSON-wrapped key response (e.g. {"key": "..."})
-        if _depth == 0 and stripped.startswith(b"{") and stripped.endswith(b"}"):
+        if len(stripped) == 32 and re.fullmatch(rb"[0-9a-fA-F]{32}", stripped):
+            cands.append(bytes.fromhex(stripped.decode("ascii")))
+        # Standard Spayee 48-byte wrapped key
+        if len(f) >= 48 and apk_key and len(apk_key) in (16, 24, 32):
             try:
-                obj = json.loads(stripped.decode("utf-8", "ignore"))
-                if isinstance(obj, dict):
-                    for kname in ("key", "data", "k", "aesKey", "secret"):
-                        val = obj.get(kname)
-                        if isinstance(val, str) and val.strip():
-                            cands.extend(
-                                cls._candidate_keys_from_bytes(
-                                    apk_key, val.strip().encode("utf-8"), apk_iv, apk_full, _depth + 1
-                                )
-                            )
+                s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(f[0:16])
+                cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[32:48]))
+                cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[16:32]))
+                cands.append(s1)
             except Exception:
                 pass
-
-        # 2. ASCII hex key (32 / 64 / 96 / 128 hex chars -> 16 / 32 / 48 / 64 bytes)
-        if _depth < 2 and len(stripped) in (32, 64, 96, 128) and re.fullmatch(rb"[0-9a-fA-F]+", stripped):
             try:
-                hex_raw = bytes.fromhex(stripped.decode("ascii"))
-                cands.extend(cls._candidate_keys_from_bytes(apk_key, hex_raw, apk_iv, apk_full, _depth + 1))
+                cands.append(AES.new(apk_key, AES.MODE_CBC, f[16:32]).decrypt(f[32:48]))
             except Exception:
                 pass
-
-        # 3. Base64-encoded key (e.g. 64-byte Base64 of 48-byte Spayee key, or 24-byte Base64 of 16-byte key!)
-        if (
-            _depth < 2
-            and len(stripped) in (22, 24, 44, 64, 88)
-            and re.fullmatch(rb"[A-Za-z0-9+/=_-]+", stripped)
-        ):
             try:
-                pad_s = stripped + b"=" * ((4 - len(stripped) % 4) % 4)
-                b64_raw = base64.b64decode(pad_s)
-                if len(b64_raw) in (16, 32, 48, 64) and b64_raw != f:
-                    cands.extend(cls._candidate_keys_from_bytes(apk_key, b64_raw, apk_iv, apk_full, _depth + 1))
+                cands.append(AES.new(apk_key, AES.MODE_ECB).decrypt(f[32:48]))
             except Exception:
                 pass
-
-        # 4. Binary Spayee / Graphy unwrapping (32B, 48B, and 64B keys)
-        master_keys = [k for k in (apk_key, apk_iv, apk_full) if k and len(k) in (16, 24, 32)]
-
-        for mk in master_keys:
-            # Standard 48-byte Spayee unwrap (on f[0:48] AND on f[16:64] for 64-byte keys)
-            offsets = [0]
-            if len(f) >= 64:
-                offsets.append(16)
-            for off in offsets:
-                if len(f) >= off + 48:
-                    chunk = f[off : off + 48]
-                    try:
-                        s1 = AES.new(mk, AES.MODE_ECB).decrypt(chunk[0:16])
-                        cands.append(AES.new(s1, AES.MODE_ECB).decrypt(chunk[32:48]))
-                        cands.append(AES.new(s1, AES.MODE_ECB).decrypt(chunk[16:32]))
-                        cands.append(AES.new(s1, AES.MODE_CBC, chunk[16:32]).decrypt(chunk[32:48]))
-                        cands.append(s1)
-                    except Exception:
-                        pass
-                    try:
-                        cands.append(AES.new(mk, AES.MODE_CBC, chunk[16:32]).decrypt(chunk[32:48]))
-                    except Exception:
-                        pass
-                    try:
-                        cands.append(AES.new(mk, AES.MODE_ECB).decrypt(chunk[32:48]))
-                    except Exception:
-                        pass
-
-            # 64-byte 4-block Spayee v2 / IV+CBC unwraps
-            if len(f) >= 64:
-                try:
-                    s1 = AES.new(mk, AES.MODE_ECB).decrypt(f[0:16])
-                    cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[48:64]))
-                    cands.append(AES.new(s1, AES.MODE_CBC, f[32:48]).decrypt(f[48:64]))
-                    cands.append(AES.new(mk, AES.MODE_CBC, f[32:48]).decrypt(f[48:64]))
-                    cands.append(AES.new(mk, AES.MODE_ECB).decrypt(f[48:64]))
-                except Exception:
-                    pass
-                # 16B IV + 48B CBC ciphertext (e.g. encrypted 32-char hex or 16-byte key)
-                try:
-                    dec_body = AES.new(mk, AES.MODE_CBC, f[0:16]).decrypt(f[16:64])
-                    cands.extend(cls._extract_16b_key_variants(dec_body))
-                    for pos in (0, 16, 32):
-                        cands.append(dec_body[pos : pos + 16])
-                except Exception:
-                    pass
-
-            # 32-byte Spayee unwrap
-            if 32 <= len(f) < 48:
-                try:
-                    s1 = AES.new(mk, AES.MODE_ECB).decrypt(f[0:16])
-                    cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[16:32]))
-                    cands.append(AES.new(mk, AES.MODE_CBC, f[0:16]).decrypt(f[16:32]))
-                    cands.append(s1)
-                except Exception:
-                    pass
-
-            # Full-buffer CBC / ECB decrypt (for block-aligned 32/48/64-byte keys)
-            if len(f) % 16 == 0 and len(f) in (32, 48, 64):
-                for test_iv in [b"\x00" * 16] + ([apk_iv] if len(apk_iv) == 16 else []):
-                    try:
-                        cands.extend(cls._extract_16b_key_variants(AES.new(mk, AES.MODE_CBC, test_iv).decrypt(f)))
-                    except Exception:
-                        pass
-                try:
-                    cands.extend(cls._extract_16b_key_variants(AES.new(mk, AES.MODE_ECB).decrypt(f)))
-                except Exception:
-                    pass
-
-        # 5. Raw 16-byte slices as final fallback
-        for pos in (0, 16, 32, 48):
-            if len(f) >= pos + 16:
-                cands.append(f[pos : pos + 16])
-
-        # Deduplicate while preserving priority order
+        elif len(f) >= 32 and apk_key and len(apk_key) in (16, 24, 32):
+            try:
+                s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(f[0:16])
+                cands.append(AES.new(s1, AES.MODE_ECB).decrypt(f[16:32]))
+                cands.append(s1)
+            except Exception:
+                pass
+        # Generic sweep for longer/unknown wrappings (e.g. raw 64-byte keys): try every block
+        if len(f) > 16 and len(f) % 16 == 0 and apk_key and len(apk_key) in (16, 24, 32):
+            try:
+                blocks = [f[i:i + 16] for i in range(0, len(f), 16)]
+                s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(blocks[0])
+                for i, blk in enumerate(blocks[1:], start=1):
+                    cands.append(AES.new(s1, AES.MODE_ECB).decrypt(blk))
+                    cands.append(AES.new(apk_key, AES.MODE_ECB).decrypt(blk))
+                    cands.append(AES.new(apk_key, AES.MODE_CBC, blocks[i - 1]).decrypt(blk))
+                    cands.append(blk)
+            except Exception:
+                pass
+        if len(f) >= 16:
+            cands.append(f[0:16])
+        # Deduplicate while preserving order
         seen: set[bytes] = set()
         out: list[bytes] = []
         for k in cands:
@@ -1602,9 +1600,13 @@ class OriginClient:
     ) -> bool:
         if cancel_check and cancel_check():
             raise RuntimeError("Cancelled by user.")
+        if not isinstance(getattr(self, "_dl_diag", None), dict):
+            self._dl_diag = {}
+        diag = self._dl_diag.setdefault(out_ts, [])
         try:
             txt = self.fetch_bytes(m3u8_url, retries=4, timeout=25).decode("utf-8", "ignore")
-        except Exception:
+        except Exception as e:
+            diag.append(f"m3u8 fetch: {str(e)[:60]}")
             return False
 
         # If this is a master HLS playlist (#EXT-X-STREAM-INF), pick a variant playlist and re-fetch
@@ -1622,15 +1624,9 @@ class OriginClient:
                 m3u8_url = chosen_url
                 try:
                     txt = self.fetch_bytes(m3u8_url, retries=4, timeout=25).decode("utf-8", "ignore")
-                except Exception:
+                except Exception as e:
+                    diag.append(f"variant fetch: {str(e)[:60]}")
                     return False
-
-        apk_iv, apk_full = b"", b""
-        meta_cache = getattr(self, "_apk_meta_cache", {})
-        if self.course_id and self.course_id in meta_cache:
-            apk_iv, apk_full = meta_cache[self.course_id]
-        elif meta_cache:
-            apk_iv, apk_full = next(iter(meta_cache.values()))
 
         raw_key_cache: dict[str, bytes] = {}
         key_cache: dict[str, list[bytes]] = {}
@@ -1641,7 +1637,7 @@ class OriginClient:
                 return key_cache[full_uri]
             f = self.fetch_bytes(full_uri, retries=4, timeout=25)
             raw_key_cache[full_uri] = f
-            cands = self._candidate_keys_from_bytes(apk_key, f, apk_iv=apk_iv, apk_full=apk_full)
+            cands = self._candidate_keys_from_bytes(apk_key, f)
             key_cache[full_uri] = cands
             return cands
 
@@ -1688,50 +1684,42 @@ class OriginClient:
                 segs.append((line, cur_key_uri, cur_cands, cur_iv))
 
         if not segs:
+            diag.append("no segments")
             return False
 
         # Auto-validate decryption on segment 0 (and pick winning key candidate if multiple exist)
         verified_key: dict[str, Optional[bytes]] = {}
-        verified_iv: dict[str, Optional[bytes]] = {}
         first_seg_bytes: Optional[bytes] = None
         seg0_name, seg0_kuri, seg0_cands, seg0_iv = segs[0]
         seg0_raw = self.fetch_bytes(urllib.parse.urljoin(m3u8_url, seg0_name), retries=4, timeout=30)
 
         if seg0_cands:
             iv0 = seg0_iv if seg0_iv else media_seq.to_bytes(16, "big")
-            raw_k = raw_key_cache.get(seg0_kuri or "", b"")
-            test_ivs = [iv0, b"\x00" * 16]
-            if len(apk_iv) == 16 and apk_iv not in test_ivs:
-                test_ivs.append(apk_iv)
-            if len(raw_k) >= 64:
-                for slice_iv in (raw_k[0:16], raw_k[48:64]):
-                    if slice_iv not in test_ivs:
-                        test_ivs.append(slice_iv)
             # 1. Check if segment is already plaintext media
             if self._is_valid_media_segment(seg0_raw):
                 verified_key[seg0_kuri or ""] = None
                 first_seg_bytes = seg0_raw
             else:
-                # 2. Try every candidate key & IV combination
+                # 2. Try every candidate key (and also IV=0 fallback)
                 matched = False
                 for cand_k in seg0_cands:
                     if len(seg0_raw) % 16 == 0:
-                        for test_iv in test_ivs:
+                        for test_iv in (iv0, b"\x00" * 16):
                             dec = self._unpad_pkcs7(AES.new(cand_k, AES.MODE_CBC, test_iv).decrypt(seg0_raw))
                             if self._is_valid_media_segment(dec):
                                 verified_key[seg0_kuri or ""] = cand_k
-                                if test_iv != iv0:
-                                    verified_iv[seg0_kuri or ""] = test_iv
                                 first_seg_bytes = dec
                                 matched = True
                                 break
                     if matched:
                         break
                 if not matched:
-                    is_ascii = all(32 <= b < 127 or b in (9, 10, 13) for b in raw_k[:64]) if raw_k else False
-                    self._last_key_diag = (
-                        f"key_len={len(raw_k)}, ascii={is_ascii}, cands={len(seg0_cands)}, "
-                        f"seg0_len={len(seg0_raw)}, head={raw_k[:8].hex()}"
+                    _rk = raw_key_cache.get(seg0_kuri or "", b"")
+                    diag.append(f"key_len={len(_rk)} head={_rk[:10]!r} apk={len(apk_key or b'')} seg={len(seg0_raw)}")
+                    print(f"[ORIGIN-KEY] unsupported key format, skipping: key_len={len(_rk)} head={_rk[:12]!r} "
+                          f"apk_len={len(apk_key or b'')} seg_len={len(seg0_raw)} cands={len(seg0_cands)}", flush=True)
+                    raise UnsupportedStreamError(
+                        f"Unsupported key format (portal key {len(_rk)} bytes, bot ko 16 bytes chahiye)"
                     )
                     # Keep primary candidate as best-effort (will trigger direct FFmpeg/yt-dlp fallback if invalid)
                     verified_key[seg0_kuri or ""] = seg0_cands[0]
@@ -1744,6 +1732,7 @@ class OriginClient:
 
         # If neither init_map nor segment 0 looks like valid media, return False so prepare_lecture_media tries fallback!
         if not init_map_uri and not self._is_valid_media_segment(first_seg_bytes or b""):
+            diag.append("seg0 not media")
             return False
 
         total_segs = len(segs)
@@ -1761,7 +1750,7 @@ class OriginClient:
             elif cands:
                 k = cands[0]
             if k and len(raw) % 16 == 0:
-                seg_iv = verified_iv.get(kuri or "") or (iv if iv else (media_seq + i).to_bytes(16, "big"))
+                seg_iv = iv if iv else (media_seq + i).to_bytes(16, "big")
                 clean = self._unpad_pkcs7(AES.new(k, AES.MODE_CBC, seg_iv).decrypt(raw))
             else:
                 clean = raw
@@ -1837,6 +1826,8 @@ class OriginClient:
 
         apk_key = self._get_apk_key(target_cid)
         os.makedirs(work_dir, exist_ok=True)
+        if not isinstance(getattr(self, "_dl_diag", None), dict):
+            self._dl_diag = {}
 
         info, stream_url = self._fetch_item_stream_info(vid, target_cid, item_type=item_type)
         if not stream_url:
@@ -1958,9 +1949,12 @@ class OriginClient:
                     last_ff_err = (res.stderr or b"").decode("utf-8", "ignore").strip()[-240:] or last_ff_err
 
             if not merged_ok:
-                diag = getattr(self, "_last_key_diag", "")
-                extra = f" [{diag}]" if diag else ""
-                raise RuntimeError(f"Stream download/merge failed: {last_ff_err or 'invalid stream data'}{extra}")
+                why = "; ".join(self._dl_diag.pop(v_ts, []) + ["audio: " + x for x in self._dl_diag.pop(a_ts, [])])
+                if not why and has_video:
+                    why = "decrypted ok, ffmpeg merge failed"
+                raise RuntimeError(
+                    f"Stream download/merge failed.\nReason: {why or 'unknown'}\nLast: {last_ff_err[-120:] or 'invalid stream data'}"
+                )
         finally:
             for tmp in (v_ts, a_ts):
                 if os.path.exists(tmp):

@@ -63,3 +63,6 @@ AUTH_MESSAGES = {
     "not_admin": "⚠️ You are not authorized to use this command!",
     "invalid_format": "❌ <b>Invalid Format!</b>\n\n<blockquote>Use format: {format}</blockquote>",
 }
+
+# Start/welcome picture (optional, from env; falls back to bot photo)
+START_PIC = environ.get("START_PIC", config.BOT_PHOTO_URL).strip()
