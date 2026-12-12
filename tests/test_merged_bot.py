@@ -388,6 +388,27 @@ class TestStaticIntegrity(unittest.TestCase):
                 sent_headers = mock_post.call_args.kwargs.get("headers", {})
                 self.assertEqual(sent_headers.get("client-id"), pw_mod.PW_ORG_ID)
                 self.assertIn("randomId", sent_headers)
+
+            # API failure: network exception on get-otp -> clear False with reason (never hangs/silent)
+            with patch.object(pw_mod.requests, "post", side_effect=Exception("connection reset")) as mock_post:
+                ok, detail, used = pw_mod.send_pw_otp_sync("9876543210")
+                self.assertFalse(ok)
+                self.assertIn("Network error", detail)
+                self.assertEqual(mock_post.call_count, 2)  # tried both sms types
+
+            # API failure: oauth/token returns no token -> (None, reason)
+            resp_bad = MagicMock(status_code=400, text='{"error":{"message":"invalid otp"}}')
+            resp_bad.json.return_value = {"error": {"message": "invalid otp"}}
+            with patch.object(pw_mod.requests, "post", return_value=resp_bad):
+                tok, err = pw_mod.verify_pw_otp_sync("9876543210", "000000")
+                self.assertIsNone(tok)
+                self.assertIn("invalid otp", err)
+
+            # API failure: oauth/token network exception -> (None, Network error)
+            with patch.object(pw_mod.requests, "post", side_effect=Exception("timeout")):
+                tok, err = pw_mod.verify_pw_otp_sync("9876543210", "000000")
+                self.assertIsNone(tok)
+                self.assertIn("Network error", err)
         finally:
             for mod_name in stubs:
                 sys.modules.pop(mod_name, None)

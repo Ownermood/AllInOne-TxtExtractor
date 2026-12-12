@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 import uuid
 from datetime import datetime
@@ -215,14 +216,21 @@ async def pw_login(app, message):
     filename = None
     LOGGER.info("PW login triggered in chat %s", message.chat.id)
     try:
-        query_msg = await app.ask(
-            chat_id=message.chat.id,
-            text=(
-                "🔐 **PW Login — Send either:**\n"
-                "• 🎫 **PW Access Token** _(Recommended — paste directly from `pw.live` → DevTools → LocalStorage → `TOKEN`)_\n"
-                "• 📱 **10-digit Mobile No.** _(without `+91` — note: PW often blocks or rate-limits bot OTP requests)_"
-            ),
-        )
+        try:
+            query_msg = await app.ask(
+                chat_id=message.chat.id,
+                text=ux.card(
+                    "⚡ PHYSICS WALLAH LOGIN",
+                    "In me se koi ek bhejo:\n"
+                    "🎫 PW Access Token (recommended)\n"
+                    "📱 10-digit Mobile No. (bina +91)\n\n"
+                    "👉 PW aksar bot OTP block karta hai, isliye token best hai.",
+                ),
+                timeout=300,
+            )
+        except asyncio.TimeoutError:
+            await message.reply_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail("Time out — kuch nahi aaya. /pw dobara bhejo.")))
+            return
 
         user_input = (query_msg.text or "").strip()
         cleaned_token = clean_pw_token(user_input)
@@ -232,11 +240,17 @@ async def pw_login(app, message):
         if is_phone_input:
             mob = mobile_candidate
             LOGGER.info("PW login attempting OTP for mobile ending in %s", mob[-4:])
-            await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP bhej raha hoon…")))
-            ok, detail, sms_type_used = await asyncio.to_thread(send_pw_otp_sync, mob)
+            status = await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP bhej raha hoon…")))
+
+            try:
+                ok, detail, sms_type_used = await asyncio.wait_for(
+                    asyncio.to_thread(send_pw_otp_sync, mob), timeout=60
+                )
+            except asyncio.TimeoutError:
+                ok, detail, sms_type_used = False, "PW server ne time pe jawab nahi diya", 0
 
             if not ok:
-                await message.reply_text(ux.card(
+                await status.edit_text(ux.card(
                     "⚡ PHYSICS WALLAH LOGIN",
                     ux.fail(f"OTP nahi bhej paaya\nReason: `{detail}`") + "\n\n"
                     "👉 PW aksar automated OTP block karta hai. `pw.live` pe browser me login karke "
@@ -245,18 +259,28 @@ async def pw_login(app, message):
                 return
 
             channel_lbl = "WhatsApp" if sms_type_used == 1 else "SMS"
-            await app.send_message(message.chat.id, ux.card(
+            await status.edit_text(ux.card(
                 "⚡ PHYSICS WALLAH LOGIN",
                 ux.ok(f"OTP chala gaya ({channel_lbl} pe)") + "\n" + ux.info("Apna OTP yahan bhejo"),
             ))
-            otp_msg = await app.ask(message.chat.id, text=ux.info("Jo OTP aaya wahi yahan likho"))
+            try:
+                otp_msg = await app.ask(message.chat.id, text=ux.info("Jo OTP aaya wahi yahan likho"), timeout=300)
+            except asyncio.TimeoutError:
+                await message.reply_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail("Time out — OTP nahi aaya. /pw dobara bhejo.")))
+                return
             otp = (otp_msg.text or "").strip()
 
-            await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP verify kar raha hoon…")))
-            token, err = await asyncio.to_thread(verify_pw_otp_sync, mob, otp)
+            status = await app.send_message(message.chat.id, ux.card("⚡ PHYSICS WALLAH LOGIN", ux.working("OTP verify kar raha hoon…")))
+            try:
+                token, err = await asyncio.wait_for(
+                    asyncio.to_thread(verify_pw_otp_sync, mob, otp), timeout=60
+                )
+            except asyncio.TimeoutError:
+                token, err = None, "PW server ne time pe jawab nahi diya"
             if not token:
-                await message.reply_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail(f"Login nahi hua\nReason: `{err}`")))
+                await status.edit_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.fail(f"Login nahi hua\nReason: `{err}`")))
                 return
+            await status.edit_text(ux.card("⚡ PHYSICS WALLAH LOGIN", ux.ok("OTP verify ho gaya")))
 
             dl = ux.card("⚡ PHYSICS WALLAH LOGIN", ux.ok("Login successful") + f"\n🔑 Token: `{token}`")
             await message.reply_text(ux.card(
@@ -298,29 +322,39 @@ async def pw_login(app, message):
 
         batch_lines = ""
         batch_map = {}
-        for batch in batches:
+        batch_order = []
+        for idx, batch in enumerate(batches, start=1):
             bi = batch.get("_id")
             bn = batch.get("name")
-            batch_lines += f"📖 `{bi}` → {bn}\n"
+            batch_lines += f"{idx}. {bn}\n   🆔 `{bi}`\n"
             batch_map[bi] = bn
+            batch_order.append((bi, bn))
 
-        await app.send_message(
-            chat_id=message.chat.id,
-            text=ux.card("⚡ PW — YOUR BATCHES", batch_lines + "\n" + ux.info("Course ID bhejo continue karne ke liye")),
-            reply_markup=None,
-        )
+        try:
+            target_id_msg = await app.ask(
+                message.chat.id,
+                text=ux.card(
+                    "⚡ PW — YOUR BATCHES",
+                    batch_lines + "\n" + ux.info(f"Number (1-{len(batch_order)}) ya Course ID bhejo"),
+                ),
+                timeout=300,
+            )
+        except asyncio.TimeoutError:
+            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Time out — Course ID nahi aaya. /pw dobara bhejo.")))
+            return
+        pick = (target_id_msg.text or "").strip()
 
-        target_id_msg = await app.ask(message.chat.id, text=ux.info("Course ID yahan bhejo"))
-        target_id = (target_id_msg.text or "").strip()
-
-        if target_id not in batch_map:
-            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Galat Course ID — dobara try karo.")))
+        if pick.isdigit() and 1 <= int(pick) <= len(batch_order):
+            target_id, batch_name = batch_order[int(pick) - 1]
+        elif pick in batch_map:
+            target_id, batch_name = pick, batch_map[pick]
+        else:
+            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Galat number ya Course ID — dobara try karo.")))
             return
 
-        batch_name = batch_map[target_id]
         filename = f"{clean_text(batch_name) or target_id}.txt"
 
-        await app.send_message(
+        status = await app.send_message(
             chat_id=message.chat.id,
             text=ux.card("⚡ PHYSICS WALLAH", ux.working(f"Batch details la raha hoon: {batch_name}…")),
         )
@@ -333,23 +367,42 @@ async def pw_login(app, message):
         if course_resp.status_code != 200:
             err = parse_pw_error(course_resp.status_code, course_resp.text or "")
             LOGGER.error("PW batch details failed (%s): %s", target_id, err)
-            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail(f"Batch details nahi mile\nReason: `{err}`")))
+            await status.edit_text(ux.card("⚡ PHYSICS WALLAH", ux.fail(f"Batch details nahi mile\nReason: `{err}`")))
             return
         course_response = course_resp.json()
 
         subjects = course_response.get("data", {}).get("subjects", [])
         if not subjects:
-            await message.reply_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Is course me koi subject nahi mila.")))
+            await status.edit_text(ux.card("⚡ PHYSICS WALLAH", ux.fail("Is course me koi subject nahi mila.")))
             return
 
+        total_subj = len(subjects)
+        link_count = 0
+        last_edit = 0.0
+
+        def _bar(done, total, width=10):
+            filled = int(round(width * done / total)) if total else 0
+            filled = max(0, min(width, filled))
+            return "▓" * filled + "░" * (width - filled)
+
         with open(filename, 'w', encoding='utf-8') as f:
-            for subject in subjects:
+            for s_idx, subject in enumerate(subjects, start=1):
                 si = subject.get("_id")
                 sn = clean_text(subject.get("subject", ""))
-                await app.send_message(
-                    chat_id=message.chat.id,
-                    text=ux.working(f"Subject process ho raha: {sn}…"),
-                )
+
+                now = time.monotonic()
+                if s_idx == 1 or now - last_edit >= 3:
+                    try:
+                        await status.edit_text(ux.card(
+                            "⚡ PHYSICS WALLAH",
+                            f"📚 {batch_name}\n"
+                            f"{ux.working(f'Subjects {s_idx}/{total_subj} · {sn}')}\n"
+                            f"{_bar(s_idx, total_subj)} {int(s_idx * 100 / total_subj)}%\n"
+                            f"🔗 Links: {link_count}",
+                        ))
+                        last_edit = now
+                    except Exception:
+                        pass
 
                 for page in range(1, 12):
                     c_resp = await asyncio.to_thread(
@@ -381,6 +434,7 @@ async def pw_login(app, message):
                                     f.write(f"{topic}:{final_url}\n")
                                 else:
                                     f.write(f"{topic}:{url}\n")
+                                link_count += 1
 
                             for hw in item.get("homeworkIds", []):
                                 for attachment in hw.get("attachmentIds", []):
@@ -395,12 +449,25 @@ async def pw_login(app, message):
                                                 f.write(f"{name}:{final_url}\n")
                                             else:
                                                 f.write(f"{name}:{full_url}\n")
+                                            link_count += 1
                                     except Exception as e:
                                         LOGGER.error("PW error processing attachment: %s", e)
                                         continue
                         except Exception as e:
                             LOGGER.error("PW error processing item: %s", e)
                             continue
+
+        try:
+            await status.edit_text(ux.card(
+                "⚡ PHYSICS WALLAH",
+                f"📚 {batch_name}\n"
+                f"{ux.ok(f'Done · {total_subj}/{total_subj} subjects')}\n"
+                f"{_bar(total_subj, total_subj)} 100%\n"
+                f"🔗 Links: {link_count}\n"
+                f"📄 TXT bhej raha hoon…",
+            ))
+        except Exception:
+            pass
 
         up = f"PW login successful: `{token}`"
         captionn = ux.card("⚡ PHYSICS WALLAH (PW)", f"🎯 Batch: {batch_name}\n✳️ Batch ID: `{target_id}`")
