@@ -13,6 +13,7 @@ from pyrogram import Client, filters
 from pyrogram.types import Message
 
 from Extractor import app
+from Extractor.core import ux
 from config import PREMIUM_LOGS
 import config
 
@@ -41,6 +42,29 @@ def _now_ist_str() -> str:
 def _safe_filename(name: str, fallback: str = "batch") -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(name or "")).strip(" ._")
     return (cleaned[:80] or fallback)
+
+
+def _course_price(course: Dict[str, Any]) -> float:
+    """Best-effort numeric price from the fields ClassPlus already returned."""
+    for key in ("finalPrice", "price"):
+        val = course.get(key)
+        if val in (None, "", "N/A"):
+            continue
+        try:
+            return float(str(val).replace(",", "").strip())
+        except (TypeError, ValueError):
+            continue
+    return 0.0
+
+
+def _is_paid_course(course: Dict[str, Any]) -> bool:
+    """A course the app lists as paid: a guest cannot extract it, so skip it up front.
+
+    Uses only fields already present in the preview response; fetches nothing new.
+    """
+    if _course_price(course) > 0:
+        return True
+    return bool(course.get("isPaid") or course.get("is_paid"))
 
 
 def _normalize_org_code(raw: str) -> str:
@@ -361,7 +385,7 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                 return
             except Exception as e:
                 LOGGER.exception("freecp error listening for org code: %s", e)
-                await editable.edit(f"❌ **Error:** `{e}`")
+                await editable.edit(ux.fail("Something went wrong while reading your ORG code. Please try again."))
                 return
 
             org_code = _normalize_org_code(raw_org)
@@ -396,17 +420,20 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                         last_err = f"HTTP {response.status}: {(await response.text(errors='replace'))[:200]}"
 
             if not courses:
-                detail = f"\n`{last_err}`" if last_err else ""
-                await editable.edit(f"❌ **Didn't find any public courses for ORG `{org_code}`.**{detail}")
+                if last_err:
+                    LOGGER.warning("freecp no courses for org %s: %s", org_code, last_err)
+                await editable.edit(
+                    ux.fail(f"Didn't find any free courses for ORG `{org_code}`. Double-check the org code and try again.")
+                )
                 return
 
             lines = []
             all_indices = []
             for cnt, course in enumerate(courses):
                 name = str(course.get("name") or "Untitled").strip()
-                price = course.get("finalPrice", course.get("price", "N/A"))
+                tag = "🔒 Paid, needs login" if _is_paid_course(course) else "Free"
                 idx = cnt + 1
-                lines.append(f"{idx}. {name} — ₹{price}")
+                lines.append(f"{idx}. {name} — {tag}")
                 all_indices.append(str(idx))
 
             text_body = "\n".join(lines)
@@ -459,7 +486,7 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                 return
             except Exception as e:
                 LOGGER.exception("freecp error listening for batch selection: %s", e)
-                await m.reply_text(f"❌ **Error:** `{e}`")
+                await m.reply_text(ux.fail("Something went wrong while reading your selection. Please try again."))
                 return
 
             selected_batches = _select_courses(courses, raw_text2)
@@ -479,6 +506,21 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                 selected_batch_id = course.get("id")
                 selected_batch_name = str(course.get("name") or f"Batch_{batch_index}")
                 clean_batch_name = _safe_filename(selected_batch_name, fallback=f"batch_{batch_index}")
+
+                if _is_paid_course(course):
+                    processed_batches += 1
+                    await m.reply_text(
+                        ux.card(
+                            "🔒 PAID COURSE",
+                            f"<b>{html.escape(selected_batch_name)}</b> is a paid course, so it needs a login. "
+                            "Without login only free courses can be extracted.\n\n"
+                            "For paid batches use the login extractor: "
+                            "📥 Extractor → Login Extractors → ClassPlus (/classplus).\n\n"
+                            f"Extracted by: {ux.credit_link()}",
+                        )
+                    )
+                    continue
+
                 status_msg = await m.reply_text(
                     f"**📥 Extracting {processed_batches + 1}/{total_batches}\nBatch:** `{selected_batch_name}`"
                 )
@@ -499,8 +541,12 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                     ) as resp:
                         if resp.status != 200:
                             err_body = (await resp.text(errors="replace"))[:200]
+                            LOGGER.warning(
+                                "freecp batch %s fetch failed: HTTP %s %s",
+                                selected_batch_name, resp.status, err_body,
+                            )
                             await m.reply_text(
-                                f"❌ **Error fetching batch `{selected_batch_name}`:** HTTP {resp.status} `{err_body}`"
+                                ux.fail(f"Couldn't fetch batch `{selected_batch_name}` right now. Please try again later.")
                             )
                             continue
 
@@ -513,7 +559,9 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                             or org_code
                         )
                         if not batch_token:
-                            await m.reply_text(f"❌ **Batch preview token missing for `{selected_batch_name}`.**")
+                            await m.reply_text(
+                                ux.fail(f"Couldn't open a preview for `{selected_batch_name}`. It may need a login.")
+                            )
                             continue
 
                         course_content, video_count, pdf_count, image_count, locked_count = (
@@ -541,13 +589,14 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                                 f"<blockquote>🎬 : {video_count} | 📁 : {pdf_count} | 🖼 : {image_count} | 🔒 : {locked_count}</blockquote>\n\n"
                                 f"🌐 <b>Jᴏɪɴ Us</b> : {join}\n"
                                 f"⌛ <b>Tɪᴍᴇ Tᴀᴋᴇɴ</b> : {formatted_time}\n"
-                                f"❄️ <b>Dᴀᴛᴇ</b> : {_now_ist_str()} IST"
+                                f"❄️ <b>Dᴀᴛᴇ</b> : {_now_ist_str()} IST\n"
+                                f"🏷 <b>Exᴛʀᴀᴄᴛᴇᴅ Bʏ</b> : {ux.credit_link()}"
                             )
 
                             try:
                                 send_kwargs: Dict[str, Any] = {
                                     "document": batch_filename,
-                                    "file_name": f"{clean_batch_name}.txt",
+                                    "file_name": ux.fname("CLAT OWNER", selected_batch_name),
                                     "caption": caption,
                                 }
                                 if thumb_path and os.path.exists(thumb_path):
@@ -562,7 +611,7 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                                             LOGGER.warning("Skipping log channel %s: %s", log_cid, ce)
                             except Exception as e:
                                 LOGGER.exception("Error sending document for %s: %s", selected_batch_name, e)
-                                await m.reply_text(f"❌ **Error sending file for `{selected_batch_name}`:** `{e}`")
+                                await m.reply_text(ux.fail(f"Couldn't send the file for `{selected_batch_name}`. Please try again."))
                             finally:
                                 for tmp in (batch_filename, thumb_path):
                                     if tmp and os.path.exists(tmp):
@@ -572,17 +621,21 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
                                             pass
                         elif locked_count > 0:
                             await m.reply_text(
-                                f"🔒 **0 public/free links found in `{selected_batch_name}`**\n\n"
-                                f"• **Locked / Paid items:** `{locked_count}`\n"
-                                f"• **ORG Code:** `{org_code}`\n\n"
-                                "💡 **Reason:** ClassPlus server bina login ke paid videos/PDFs ke URLs hide karta hai (sirf public/demo content hi preview API me aata hai).\n"
-                                "👉 **Solution:** **📥 TXT Downloader → 🔑 Login Extractors → ClassPlus** (`/classplus`) se login karke apna purchased batch extract karo!"
+                                ux.card(
+                                    "🔒 LOGIN REQUIRED",
+                                    f"No free links found in <b>{html.escape(selected_batch_name)}</b> "
+                                    f"({locked_count} locked/paid items).\n\n"
+                                    "Without login the server only shares free/demo content. "
+                                    "For paid items use the login extractor: "
+                                    "📥 Extractor → Login Extractors → ClassPlus (/classplus).\n\n"
+                                    f"Extracted by: {ux.credit_link()}",
+                                )
                             )
                         else:
-                            await m.reply_text(f"ℹ️ **No content found in batch:** `{selected_batch_name}`")
+                            await m.reply_text(ux.info(f"No content found in batch `{selected_batch_name}`."))
                 except Exception as e:
                     LOGGER.exception("freecp error processing batch %s: %s", selected_batch_name, e)
-                    await m.reply_text(f"❌ **Error processing batch `{selected_batch_name}`:** `{e}`")
+                    await m.reply_text(ux.fail(f"Couldn't process batch `{selected_batch_name}`. Please try again later."))
                 finally:
                     processed_batches += 1
                     await _safe_delete(status_msg)
@@ -598,7 +651,7 @@ async def process_cpwp(bot: Client, m: Message, user_id: int):
 
         except Exception as e:
             LOGGER.exception("Error in process_cpwp: %s", e)
-            error_msg = f"❌ **ClassPlus (No Login) Error:** `{e}`"
+            error_msg = ux.fail("Something went wrong with ClassPlus (Without Login). Please try again later.")
             if editable:
                 try:
                     await editable.edit(error_msg)

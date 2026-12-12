@@ -14,8 +14,28 @@ from pyrogram import Client, filters
 from pyrogram.types import Message
 
 from Extractor import app
-from config import BOT_TEXT, PREMIUM_LOGS
+from config import PREMIUM_LOGS
 import config
+from Extractor.core import ux
+
+
+def _is_paid_course(course: dict) -> bool:
+    """True if the course list marks this course as paid (price > 0).
+
+    Uses only the already-fetched course fields — no extra request. Guests
+    can't extract paid courses (the server locks them), so these are skipped
+    up front with a clear '🔒 Paid, needs login' note instead of attempted.
+    """
+    for key in ("price", "final_price"):
+        raw = course.get(key)
+        if raw in (None, "", "N/A"):
+            continue
+        try:
+            if float(str(raw).replace(",", "").strip()) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return bool(course.get("is_paid") in (1, "1", True))
 
 try:
     from pyrogram.errors import ListenerTimeout
@@ -611,7 +631,7 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                 return
             except Exception as exc:
                 LOGGER.exception("freeappx error listening for app/api: %s", exc)
-                await editable.edit(f"❌ **Error:** `{exc}`")
+                await editable.edit(ux.fail("Something went wrong reading your input. Please try again."))
                 return
 
             if not raw_api_input:
@@ -687,8 +707,8 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
             lines = []
             for cnt, course in enumerate(courses):
                 name = str(course.get("course_name") or course.get("title") or "Untitled").strip()
-                price = course.get("price", course.get("final_price", "N/A"))
-                lines.append(f"{cnt + 1}. {name} - Rs.{price}")
+                tag = "🔒 Paid, needs login" if _is_paid_course(course) else "Free"
+                lines.append(f"{cnt + 1}. {name} — {tag}")
             text = "\n".join(lines) + "\n"
 
             use_doc_list = len(courses) > 40 or len(text) > 3200
@@ -704,7 +724,7 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                     f"📱 <b>APP:</b> {html.escape(selected_app_name)}\n"
                     f"📚 <b>TOTAL COURSES:</b> {len(courses)}\n"
                     f"📅 <b>DATE:</b> {_now_ist_str()} IST\n\n"
-                    f"<code>╾───• {BOT_TEXT} •───╼</code>\n\n"
+                    f"{ux.credit_link()}\n\n"
                     "Send the index number to extract course"
                 )
 
@@ -747,6 +767,24 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
 
             if raw_text5.isdigit() and 1 <= int(raw_text5) <= len(courses):
                 course = courses[int(raw_text5) - 1]
+                if _is_paid_course(course):
+                    paid_name = str(course.get("course_name") or course.get("title") or "Course")
+                    note = ux.card(
+                        "🔒 PAID COURSE",
+                        f"<b>{html.escape(paid_name)}</b> needs a login, so its videos can't be "
+                        "fetched without an account.\n"
+                        "Use 📥 TXT Downloader → 🔑 Login Extractors → AppX (v3) to log in and extract it.\n\n"
+                        f"{ux.credit_link()}"
+                    )
+                    target = msg if use_doc_list else editable
+                    if target:
+                        try:
+                            await target.edit(note)
+                        except Exception:
+                            await m.reply_text(note)
+                    else:
+                        await m.reply_text(note)
+                    return
                 selected_batch_id = course.get("id")
                 selected_batch_name = str(course.get("course_name") or course.get("title") or "Course")
                 folder_wise_str = str(course.get("folder_wise_course", "")).strip()
@@ -837,8 +875,7 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                     f"├─ 🖼 Images: {image_count}\n"
                     f"├─ 🔐 Protected: {drm_count}\n"
                     f"└─ 🔒 Locked/Skipped: {locked_count}\n\n"
-                    f"🚀 <b>Extracted by</b>: @{me_username}\n\n"
-                    f"<code>╾───• {BOT_TEXT} •───╼</code>"
+                    f"🚀 <b>Extracted by</b>: {ux.credit_link()}\n"
                 )
 
                 try:
@@ -847,7 +884,7 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                     await m.reply_document(
                         document=txt_path,
                         caption=caption,
-                        file_name=f"{clean_batch_name}.txt",
+                        file_name=ux.fname("CLAT OWNER", selected_batch_name),
                     )
                     if PREMIUM_LOGS:
                         try:
@@ -855,13 +892,13 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                                 chat_id=PREMIUM_LOGS,
                                 document=txt_path,
                                 caption=caption,
-                                file_name=f"{clean_batch_name}.txt",
+                                file_name=ux.fname("CLAT OWNER", selected_batch_name),
                             )
                         except Exception as le:
                             LOGGER.warning("Skipping PREMIUM_LOGS send in freeappx: %s", le)
                 except Exception as e:
                     LOGGER.exception("Error sending document in freeappx: %s", e)
-                    await m.reply_text(f"❌ Error sending document: `{e}`")
+                    await m.reply_text(ux.fail("Couldn't send the file. Please try again."))
                 finally:
                     if os.path.exists(txt_path):
                         try:
@@ -870,23 +907,27 @@ async def process_appxwp(bot: Client, m: Message, user_id: int):
                             pass
             elif locked_count > 0:
                 await _safe_delete(status_msg)
-                await m.reply_text(
-                    f"🔒 **0 playable links extracted for `{selected_batch_name}`**\n\n"
-                    f"• **Locked / Unauthorized items:** `{locked_count}`\n"
-                    f"• **App:** `{selected_app_name}`\n\n"
-                    "💡 **Reason:** Is app ke paid batch ke video URLs bina login ke server hide/block karta hai.\n"
-                    "👉 **Solution:** **📥 TXT Downloader → 🔑 Login Extractors → AppX (v3)** me apna account login karke extract karo!"
-                )
+                await m.reply_text(ux.card(
+                    "🔒 NOTHING TO EXTRACT",
+                    f"No playable links in <b>{html.escape(selected_batch_name)}</b>.\n"
+                    f"Locked / login-only items: {locked_count}\n\n"
+                    "This batch's videos need a login, so the server doesn't serve them to a guest.\n"
+                    "Use 📥 TXT Downloader → 🔑 Login Extractors → AppX (v3) to log in and extract it.\n\n"
+                    f"{ux.credit_link()}"
+                ))
             else:
                 await _safe_delete(status_msg)
-                await m.reply_text(
-                    f"ℹ️ **No public content found in `{selected_batch_name}`.**\n\n"
-                    "Agar ye paid batch hai to **📥 TXT Downloader → 🔑 Login Extractors → AppX (v3)** se login karke try karo."
-                )
+                await m.reply_text(ux.card(
+                    "ℹ️ NO FREE CONTENT",
+                    f"No guest-accessible content found in <b>{html.escape(selected_batch_name)}</b>.\n"
+                    "If this is a paid batch, use 📥 TXT Downloader → 🔑 Login Extractors → AppX (v3) "
+                    "to log in and try.\n\n"
+                    f"{ux.credit_link()}"
+                ))
 
         except Exception as e:
             LOGGER.exception("Error in process_appxwp: %s", e)
-            error_msg = f"❌ **AppX (No Login) Error:** `{e}`"
+            error_msg = ux.fail("AppX (No Login) ran into a problem. Please try again.")
             if editable:
                 try:
                     await editable.edit(error_msg)

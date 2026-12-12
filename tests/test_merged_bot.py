@@ -459,7 +459,34 @@ class TestStaticIntegrity(unittest.TestCase):
             freeappx_src = faf.read()
         self.assertNotIn("Did Not Found Course_id :", freeappx_src)
         self.assertIn("_extract_appx_video_entries", freeappx_src)
-        self.assertIn("Locked / Unauthorized items", freeappx_src)
+        self.assertIn("Locked / login-only items", freeappx_src)
+
+    def test_freecp_ui_cleanup_english_brand_and_paid_skip(self):
+        import ast
+
+        path = os.path.join(ROOT_DIR, "Extractor", "modules", "freecp.py")
+        with open(path, encoding="utf-8") as fcp:
+            src = fcp.read()
+
+        # Compiles cleanly.
+        ast.parse(src)
+
+        # Shared UI helpers are used (English cards + CLAT OWNER brand + filenames).
+        self.assertIn("from Extractor.core import ux", src)
+        self.assertIn("ux.credit_link()", src)
+        self.assertIn('ux.fname("CLAT OWNER"', src)
+
+        # Paid courses are detected and surfaced/skipped up front.
+        self.assertIn("def _is_paid_course", src)
+        self.assertIn("🔒 Paid, needs login", src)
+
+        # No raw exception or HTTP body is shown back to the user via reply_text/edit.
+        for m in re.finditer(r"(?:reply_text|\.edit)\(\s*f?\"[^\"]*\{(e|exc|err_body)\}", src):
+            self.fail(f"freecp leaks a raw error to the user: {m.group(0)!r}")
+
+        # Leftover Hinglish UI strings are gone from the locked/no-content paths.
+        self.assertNotIn("bina login", src)
+        self.assertNotIn("extract karo", src)
 
     def test_uploader_pipeline_regression_fixes(self):
         from Extractor.modules import uploader_hub
