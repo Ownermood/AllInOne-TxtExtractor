@@ -1133,10 +1133,25 @@ class OriginClient:
             "quality": "PDF",
         }
 
-    def resolve_stream_urls_batch(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Populate stream_url concurrently with 2nd retry pass so rate-limited PDFs/lectures recover."""
+    def resolve_stream_urls_batch(
+        self,
+        items: list[dict[str, Any]],
+        progress: Optional[Callable[[int, int], None]] = None,
+    ) -> list[dict[str, Any]]:
+        """Populate stream_url concurrently with 2nd retry pass so rate-limited PDFs/lectures recover.
+
+        progress(done, total): optional thread-safe callback invoked as each item of pass 1
+        finishes, so a big batch (hundreds of links) shows a live-updating status instead of a
+        frozen message. Each item is bounded by the per-request HTTP timeouts, so the pass cannot
+        hang indefinitely.
+        """
         to_resolve = [it for it in items if not (it.get("stream_url") or "").strip()]
         if not to_resolve:
+            if progress:
+                try:
+                    progress(len(items), len(items))
+                except Exception:
+                    pass
             return items
 
         def _resolve_one(it: dict[str, Any]) -> None:
@@ -1159,9 +1174,31 @@ class OriginClient:
             except Exception:
                 pass
 
-        # Pass 1: Moderate concurrency (10 workers) to avoid OpenResty 429 rate-limits
-        with ThreadPoolExecutor(max_workers=min(10, len(to_resolve))) as pool:
-            list(pool.map(_resolve_one, to_resolve))
+        total = len(to_resolve)
+        _plock = threading.Lock()
+        _pcount = {"n": 0}
+
+        def _report() -> None:
+            if not progress:
+                return
+            with _plock:
+                _pcount["n"] += 1
+                n = _pcount["n"]
+            try:
+                progress(n, total)
+            except Exception:
+                pass
+
+        # Pass 1: Moderate concurrency (10 workers) to avoid OpenResty 429 rate-limits.
+        # Use submit/as_completed so progress ticks up live as each link resolves.
+        with ThreadPoolExecutor(max_workers=min(10, total)) as pool:
+            futures = [pool.submit(_resolve_one, it) for it in to_resolve]
+            for fut in as_completed(futures):
+                try:
+                    fut.result()
+                except Exception:
+                    pass
+                _report()
 
         # Pass 2: Gentle retry (4 workers) for any items that failed due to transient rate-limit/timeout
         still_missing = [it for it in to_resolve if not (it.get("stream_url") or "").strip()]

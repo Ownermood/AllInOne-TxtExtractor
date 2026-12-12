@@ -1322,8 +1322,36 @@ def register_origin_handlers(bot: Client) -> None:
             if not oc:
                 return
             m_pdfs = sum(1 for v in all_vids if (v.get("item_type") or "").lower() == "pdf")
-            status = await client.send_message(msg.chat.id, f"⏳ Resolving links...\n🎬 Lectures: {len(all_vids) - m_pdfs} | 📄 PDFs: {m_pdfs}")
-            await asyncio.to_thread(oc.resolve_stream_urls_batch, all_vids)
+            _base = f"🎬 Lectures: {len(all_vids) - m_pdfs} | 📄 PDFs: {m_pdfs}"
+            status = await client.send_message(msg.chat.id, f"⏳ Resolving links...\n{_base}")
+            # Live progress so a big batch (hundreds of links) never looks frozen: resolve in a
+            # background thread while editing one status message with the running count.
+            _prog = {"done": 0, "total": len(all_vids)}
+            _plock = threading.Lock()
+
+            def _on_progress(done: int, total: int) -> None:
+                with _plock:
+                    _prog["done"] = done
+                    _prog["total"] = total
+
+            resolve_task = asyncio.create_task(
+                asyncio.to_thread(oc.resolve_stream_urls_batch, all_vids, _on_progress)
+            )
+            _last_shown = -1
+            while not resolve_task.done():
+                await asyncio.sleep(3)
+                with _plock:
+                    d, tot = _prog["done"], _prog["total"]
+                if d != _last_shown:
+                    _last_shown = d
+                    try:
+                        await status.edit_text(f"⏳ Resolving links... {d}/{tot}\n{_base}")
+                    except Exception:
+                        pass
+            try:
+                await resolve_task
+            except Exception:
+                pass
             lines, ep, el = [], 0, 0
             for sname, vs in sec_map.items():
                 for v in vs:
