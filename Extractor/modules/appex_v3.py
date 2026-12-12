@@ -14,6 +14,12 @@ from Crypto.Util.Padding import unpad
 from base64 import b64decode
 from bs4 import BeautifulSoup
 from concurrent.futures import ThreadPoolExecutor
+
+try:
+    # Shared uploader globals: the /stop command sets cancel_requested / processing_request.
+    import globals as _up_globals
+except Exception:
+    _up_globals = None
 import time 
 from config import PREMIUM_LOGS, join
 from datetime import datetime
@@ -670,7 +676,17 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
 
         m1 = await message.reply_text(f"⏳ Processing `{len(batch_ids)}` batch(es)...")
 
+        # Register this extraction as an active process so /stop can cancel it.
+        if _up_globals is not None:
+            _up_globals.processing_request = True
+            _up_globals.cancel_requested = False
+
         for raw_text2 in batch_ids:
+            # Honour /stop between batches.
+            if _up_globals is not None and getattr(_up_globals, "cancel_requested", False):
+                await message.reply_text("🛑 Stopped. Baaki batches skip kar diye.")
+                break
+
             meta = batch_meta.get(raw_text2, {})
             cp = meta.get("thumb", "")
             start_d = meta.get("start", "")
@@ -679,24 +695,54 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             m2 = await message.reply_text(f"📥 Extracting batch `{raw_text2}`...")
             start_time = time.time()
 
-            try:
-                r = scraper.get(f"{api_base}/get/course_by_id?id={raw_text2}", headers=hdr1, timeout=25).json()
-            except Exception as e:
-                print(f"Course fetch error: {str(e)}")
-                await message.reply_text(f"❌ Error fetching batch `{raw_text2}`: `{e}`")
+            # Fetch course_by_id with retry; on non-JSON/HTTP error fall back to v2_new
+            # (direct subject fetch) instead of failing the batch outright.
+            r = None
+            fetch_err = None
+            for _attempt in range(1, 4):
                 try:
-                    await m2.delete()
-                except Exception:
-                    pass
-                continue
+                    _resp = scraper.get(f"{api_base}/get/course_by_id?id={raw_text2}", headers=hdr1, timeout=25)
+                    _status = getattr(_resp, "status_code", 0)
+                    if _status == 429:
+                        _wait = min(int(_resp.headers.get("Retry-After", "3") or "3"), 5)
+                        await asyncio.sleep(_wait)
+                        fetch_err = "HTTP 429 (rate limited)"
+                        continue
+                    if _status and _status != 200:
+                        fetch_err = f"HTTP {_status}"
+                        break
+                    try:
+                        r = _resp.json()
+                        fetch_err = None
+                        break
+                    except Exception:
+                        _body = (getattr(_resp, "text", "") or "")[:120].replace("\n", " ").strip()
+                        fetch_err = f"HTTP {_status or '?'}, non-JSON response (server ne JSON nahi bheja): {_body!r}"
+                        break
+                except Exception as e:
+                    fetch_err = f"request error: {str(e)[:120]}"
+                    await asyncio.sleep(2)
+            if fetch_err:
+                print(f"course_by_id failed for {raw_text2}: {fetch_err}; trying v2_new fallback")
 
             if not isinstance(r, dict) or not r.get("data"):
                 course_name = meta.get("name", "Course")
                 sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
-                await v2_new(
-                    app, message, token, userid, hdr1, app_name, raw_text2, api_base,
-                    sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
-                )
+                try:
+                    await v2_new(
+                        app, message, token, userid, hdr1, app_name, raw_text2, api_base,
+                        sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
+                    )
+                except Exception as _e2:
+                    await message.reply_text(
+                        f"❌ Batch `{raw_text2}` extract nahi hua.\n"
+                        f"• course_by_id: {fetch_err or 'no data'}\n"
+                        f"• fallback bhi fail: `{str(_e2)[:150]}`"
+                    )
+                    try:
+                        await m2.delete()
+                    except Exception:
+                        pass
                 continue
 
             for item in r.get("data", []):
@@ -767,6 +813,11 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 await m2.delete()
             except Exception:
                 pass
+
+        # Extraction loop finished (or was stopped): clear the active-process flag.
+        if _up_globals is not None:
+            _up_globals.processing_request = False
+            _up_globals.cancel_requested = False
 
         try:
             await m1.delete()
