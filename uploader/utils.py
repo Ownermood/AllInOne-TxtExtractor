@@ -187,7 +187,7 @@ _FAIL_RULES = [
      "❌ Video KEY — yahi problem hai\n\n"
      "👉 Portal ne is lecture ki key 'lock' (wrapped) format me di hai (64 bytes). "
      "Normal key 16 bytes ki hoti hai. Bot ye locked key nahi khol pata, isliye video decrypt nahi hua.",
-     ""),
+     "Is lecture ka plain 32-char key le lo, aur TXT line ke aakhir me laga do: <code>Title: &lt;m3u8-link&gt;*&lt;32-char-key&gt;</code>. Phir dobara bhejo — bot usi key se decrypt kar dega."),
     (("cancelled by user",), "⏹ Tumne khud cancel kiya.", "Dobara start karna ho to phir se select karo."),
     # ── Video ID / lecture ──
     (("contenthashid", "invalid lecture reference", "video id", "videoid", "invalid id", "no video found"),
@@ -195,8 +195,10 @@ _FAIL_RULES = [
     (("stream source unavailable", "upcoming live", "processing"),
      "📡 Lecture abhi ready nahi (live class aane wali hai ya video process ho rahi hai).", "Kuch ghante baad dobara try karo."),
     # ── Key / DRM ──
-    (("decryption keys missing", "keys missing", "no key", "invalid key", "wrong key", "key not found", "bad key"),
-     "🗝 Video ki decryption KEY nahi mili ya galat hai.", "Sahi key wala link do (url*key) ya naya TXT extract karo jisme key ho."),
+    (("decryption keys missing", "keys missing", "no key", "invalid key", "wrong key", "key not found", "bad key",
+      "inline-key hls decrypt failed", "check the 32-char key", "invalid inline key"),
+     "🗝 Video ki decryption KEY nahi mili ya galat hai.",
+     "TXT line me key daalo is format me: <code>Title: &lt;m3u8-link&gt;*&lt;32-char-key&gt;</code> (link ke aage * aur phir 32-char key)."),
     (("mpd url missing", "mpd"), "📄 Video ki MPD (stream file) nahi mili.", "Link expire/galat hai — naya TXT extract karo."),
     (("uses drm protection", "cannot be downloaded"), "🔐 Ye lecture DRM-protected hai, bina key ke download nahi ho sakta.",
      "Ise skip karo, ya key wala link milne par try karo."),

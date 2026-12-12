@@ -19,6 +19,7 @@ import cloudscraper
 from topic_handler import get_or_create_forum_topic, send_document_with_fallback, send_photo_with_fallback
 import saini as helper
 import cw_helper
+from hls_keyline import parse_inline_hls_key as _parse_inline_hls_key
 import globals
 from db import db
 from utils import diagnose_failure, shell_safe_url, shell_safe_name
@@ -1037,6 +1038,12 @@ async def drm_handler(bot: Client, m: Message):
                 if not url.startswith("http"):
                      url = "https://" + Vxy
             link0 = url
+
+            # Inline plain AES-128 key on an Origin/HLS line: "Title: <m3u8-url>*<32hex>".
+            # The key is used as-is to decrypt that video; the bot never unwraps a
+            # portal/wrapped key. Only for plain HLS lines — appx/encrypted/dragoapi
+            # links keep their own *key handling further below.
+            url, inline_key_hex = _parse_inline_hls_key(url)
 
             # CW Helper Integration
             if "#keysV1=" in url:
@@ -2496,7 +2503,12 @@ async def drm_handler(bot: Client, m: Message):
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
                             
                             # CW / DRM Integration Check
-                            if (keys_string and mpd) or (mpd and ".m3u8" in str(mpd)):
+                            if inline_key_hex and ".m3u8" in url.lower():
+                                print(f"🔑 Inline AES key given → decrypting HLS with user key for: {name1}")
+                                res_file = await helper.download_m3u8_with_key(url, name, inline_key_hex)
+                                if not res_file:
+                                    raise Exception("Inline-key HLS decrypt failed (check the 32-char key)")
+                            elif (keys_string and mpd) or (mpd and ".m3u8" in str(mpd)):
                                 print(f"🔐 Executing CW/NRE Download for: {name1}")
                                 res_file = await cw_helper.download_video_with_nre(mpd, keys_string if keys_string else "", name)
                                 if res_file:

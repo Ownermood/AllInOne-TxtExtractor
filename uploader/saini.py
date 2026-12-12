@@ -326,6 +326,8 @@ def merge_ts_files(folder: str, output: str):
 
 
 from urllib.parse import urljoin
+import re as _re_mod
+from hls_keyline import parse_inline_hls_key, hls_decrypt_with_key  # noqa: F401 (re-exported for drm_handler)
 
 async def fetch_segment(session, seg_url):
     try:
@@ -425,6 +427,95 @@ async def download_m3u8_async(url: str, filename: str):
         except Exception as e:
             print(f"🔥 Error in download_m3u8_async: {e}")
             return None
+
+async def download_m3u8_with_key(url: str, filename: str, key_hex: str):
+    """Download an encrypted HLS stream and decrypt it with a user-supplied
+    32-hex AES-128 key (used as-is; never unwrapped). Returns the final mp4 path
+    or None. Used for Origin/encrypted lines written as `url*<32hex>` in a TXT."""
+    if not key_hex or not _re_mod.fullmatch(r"[0-9a-fA-F]{32}", key_hex.strip()):
+        print(f"❌ Invalid inline key for {filename}: need 32 hex characters")
+        return None
+    key_hex = key_hex.strip().lower()
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13)",
+        "Accept": "*/*",
+    }
+    os.makedirs("downloads", exist_ok=True)
+    base = filename if not filename.lower().endswith(".mp4") else filename[:-4]
+    ts_path = f"downloads/{base}.ts"
+    final_file = f"downloads/{base}.mp4"
+
+    async with aiohttp.ClientSession(headers=headers) as session:
+        async def _aget(u: str) -> bytes:
+            async with session.get(u, timeout=aiohttp.ClientTimeout(total=60)) as r:
+                return await r.read()
+
+        try:
+            r = await session.get(url, timeout=aiohttp.ClientTimeout(total=30))
+            text = await r.text()
+        except Exception as e:
+            print(f"🔥 m3u8 fetch error: {e}")
+            return None
+
+        # Follow a master playlist to a media playlist (median bandwidth).
+        if "#EXT-X-STREAM-INF" in text:
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+            variants = []
+            for i, ln in enumerate(lines):
+                if ln.startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines) and not lines[i + 1].startswith("#"):
+                    bw_m = _re_mod.search(r"BANDWIDTH=(\d+)", ln)
+                    variants.append((int(bw_m.group(1)) if bw_m else 0, urljoin(url, lines[i + 1])))
+            if variants:
+                variants.sort(key=lambda x: x[0])
+                url = variants[len(variants) // 2][1]
+                try:
+                    r = await session.get(url, timeout=aiohttp.ClientTimeout(total=30))
+                    text = await r.text()
+                except Exception as e:
+                    print(f"🔥 variant fetch error: {e}")
+                    return None
+
+        # Collect segments, download concurrently, then decrypt in order with the key.
+        seg_lines = [urljoin(url, ln.strip()) for ln in text.splitlines()
+                     if ln.strip() and not ln.strip().startswith("#")]
+        if not seg_lines:
+            print("❌ No segments in playlist")
+            return None
+        seg_bytes: dict[str, bytes] = {}
+        BATCH = 20
+        for i in range(0, len(seg_lines), BATCH):
+            batch = seg_lines[i:i + BATCH]
+            results = await asyncio.gather(*[_aget(u) for u in batch], return_exceptions=True)
+            for u, data in zip(batch, results):
+                seg_bytes[u] = data if isinstance(data, (bytes, bytearray)) else b""
+
+        try:
+            decrypted = hls_decrypt_with_key(text, url, key_hex, lambda u: seg_bytes.get(u, b""))
+        except Exception as e:
+            print(f"🔥 HLS decrypt error: {e}")
+            return None
+        if not decrypted:
+            return None
+        with open(ts_path, "wb") as f:
+            f.write(decrypted)
+
+    # Remux to mp4 (fall back to the raw .ts if ffmpeg is unavailable).
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-fflags", "+genpts+discardcorrupt", "-i", ts_path,
+             "-c", "copy", "-movflags", "+faststart", final_file],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        if proc.returncode == 0 and os.path.exists(final_file) and os.path.getsize(final_file) > 0:
+            try:
+                os.remove(ts_path)
+            except OSError:
+                pass
+            return final_file
+    except FileNotFoundError:
+        pass
+    return ts_path if os.path.exists(ts_path) and os.path.getsize(ts_path) > 0 else None
+
 
 async def download_video(url, cmd, name, check_duration=True):
     if "transcoded" in url.lower():
