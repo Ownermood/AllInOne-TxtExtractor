@@ -674,17 +674,47 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             await message.reply_text("❌ **Invalid Course ID(s).** Send valid IDs (`123`, `123&456`, `paid`, `free`, `all`), or `/done` to exit.")
             continue
 
-        m1 = await message.reply_text(f"⏳ Processing `{len(batch_ids)}` batch(es)...")
+        total_n = len(batch_ids)
+        panel = await message.reply_text(f"📚 Total: {total_n} batch(es)\n⏳ Shuru ho raha hai...")
+        done_n = 0
+        skip_n = 0
+        fail_n = 0
+        extracted_list = []  # (id, name) -> written to batch_list.txt at the end
+
+        async def _panel_update(idx, name):
+            # Single live progress panel (one message, edited in place).
+            try:
+                await panel.edit_text(
+                    f"📚 Total: {total_n} batch(es)\n"
+                    f"⏳ {idx}/{total_n} → {name}\n"
+                    f"✅ Done: {done_n}   ⏭ Skipped: {skip_n}   ❌ Fail: {fail_n}\n"
+                    f"/stop se kabhi bhi rok sakte ho"
+                )
+            except Exception:
+                pass
+
+        async def _fallback_v2(bid, bmeta, st):
+            # v2_new deletes the two status messages it is handed, so give it
+            # throwaways and leave the single progress panel untouched.
+            cname = bmeta.get("name", "Course")
+            sname = cname.replace(":", "_").replace("/", "_")
+            tmp1 = await message.reply_text("⏳")
+            tmp2 = await message.reply_text("⏳")
+            await v2_new(
+                app, message, token, userid, hdr1, app_name, bid, api_base,
+                sname, st, bmeta.get("start", ""), bmeta.get("end", ""),
+                bmeta.get("price", ""), input2, tmp1, tmp2,
+            )
 
         # Register this extraction as an active process so /stop can cancel it.
         if _up_globals is not None:
             _up_globals.processing_request = True
             _up_globals.cancel_requested = False
 
-        for raw_text2 in batch_ids:
+        for _idx, raw_text2 in enumerate(batch_ids, start=1):
             # Honour /stop between batches.
             if _up_globals is not None and getattr(_up_globals, "cancel_requested", False):
-                await message.reply_text("🛑 Stopped. Baaki batches skip kar diye.")
+                skip_n = total_n - (done_n + fail_n)
                 break
 
             meta = batch_meta.get(raw_text2, {})
@@ -692,7 +722,9 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             start_d = meta.get("start", "")
             end_d = meta.get("end", "")
             pricing = meta.get("price", "")
-            m2 = await message.reply_text(f"📥 Extracting batch `{raw_text2}`...")
+            _bname = str(meta.get("name", raw_text2))
+            extracted_list.append((raw_text2, _bname))
+            await _panel_update(_idx, _bname)
             start_time = time.time()
 
             # Fetch course_by_id with retry; on non-JSON/HTTP error fall back to v2_new
@@ -726,23 +758,17 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 print(f"course_by_id failed for {raw_text2}: {fetch_err}; trying v2_new fallback")
 
             if not isinstance(r, dict) or not r.get("data"):
-                course_name = meta.get("name", "Course")
-                sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
                 try:
-                    await v2_new(
-                        app, message, token, userid, hdr1, app_name, raw_text2, api_base,
-                        sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
-                    )
+                    await _fallback_v2(raw_text2, meta, start_time)
+                    done_n += 1
                 except Exception as _e2:
+                    fail_n += 1
                     await message.reply_text(
                         f"❌ Batch `{raw_text2}` extract nahi hua.\n"
                         f"• course_by_id: {fetch_err or 'no data'}\n"
                         f"• fallback bhi fail: `{str(_e2)[:150]}`"
                     )
-                    try:
-                        await m2.delete()
-                    except Exception:
-                        pass
+                await _panel_update(_idx, _bname)
                 continue
 
             for item in r.get("data", []):
@@ -789,30 +815,18 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                         await app.send_document(message.chat.id, filename1, caption=caption)
                         await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
                     else:
-                        course_name = meta.get("name", "Course")
-                        sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
-                        await v2_new(
-                            app, message, token, userid, hdr1, app_name, raw_text2, api_base,
-                            sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
-                        )
+                        await _fallback_v2(raw_text2, meta, start_time)
                 except Exception as e:
                     print(f"An error occurred while sending the document: {str(e)}")
-                    course_name = meta.get("name", "Course")
-                    sanitized_course_name = course_name.replace(":", "_").replace("/", "_")
-                    await v2_new(
-                        app, message, token, userid, hdr1, app_name, raw_text2, api_base,
-                        sanitized_course_name, start_time, start_d, end_d, pricing, input2, m1, m2
-                    )
+                    await _fallback_v2(raw_text2, meta, start_time)
                 finally:
                     if os.path.exists(filename1):
                         try:
                             os.remove(filename1)
                         except OSError:
                             pass
-            try:
-                await m2.delete()
-            except Exception:
-                pass
+            done_n += 1
+            await _panel_update(_idx, _bname)
 
         # Extraction loop finished (or was stopped): clear the active-process flag.
         if _up_globals is not None:
@@ -820,9 +834,28 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             _up_globals.cancel_requested = False
 
         try:
-            await m1.delete()
+            await panel.delete()
         except Exception:
             pass
+
+        _summary = f"✅ {done_n} done · ⏭ {skip_n} skip · ❌ {fail_n} fail"
+        if extracted_list:
+            _blf = f"batch_list_{message.chat.id}.txt"
+            try:
+                with open(_blf, "w", encoding="utf-8") as _bf:
+                    for _bid, _bnm in extracted_list:
+                        _bf.write(f"{_bid}  {_bnm}\n")
+                await app.send_document(message.chat.id, _blf, caption=_summary)
+            except Exception:
+                await message.reply_text(_summary)
+            finally:
+                if os.path.exists(_blf):
+                    try:
+                        os.remove(_blf)
+                    except OSError:
+                        pass
+        else:
+            await message.reply_text(_summary)
 
 
 
