@@ -2,6 +2,7 @@ import asyncio
 import aiohttp
 import requests
 import json
+from Extractor.core import ux
 from config import PREMIUM_LOGS
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
@@ -294,15 +295,15 @@ async def process_course_data(raw_text05, raw_text1, hdr, editable, userid, bot,
     # Create and send the media document
     caption_details = raw_text05.replace("api.cloudflare.net.in", "").replace("api.classx.co.in", "").replace("api.teachx.co.in", "").replace("api.appx.co.in", "").replace("apinew.teachx.in", "").replace ("api.akamai.net.in", "").replace("api.teachx.in", "").replace("cloudflare.net.in", "").upper()
     file = f"{course_title}.txt"
-    cap=(
-            f"࿇ ══━━ {mention} ━━══ ࿇\n\n"
-            f"**🌀 Batch Id :** {raw_text1}\n\n"
-            f"**✳️ App :** {caption_details} (AppX V1)\n\n"
-            f"**📚 Batch :** `{course_title}`\n\n"
-            f"**🔰 Total Links :** {total_links}\n\n"
-            f"**🌪️ Thumb :** `{batch_logo}`\n\n"
-            f"**❄️ Date :** {times}"
-        )
+    cap = ux.card(
+        "🎯 BATCH EXTRACTED",
+        f"🌀 Batch Id: {raw_text1}\n"
+        f"✳️ App: {caption_details} (AppX V1)\n"
+        f"📚 Batch: `{course_title}`\n"
+        f"🔰 Total Links: {total_links}\n"
+        f"🌪️ Thumb: `{batch_logo}`\n"
+        f"❄️ Date: {times}"
+    )
 
     await bot.send_document(m.chat.id, document=file, caption=cap)
     await bot.send_document(PREMIUM_LOGS, document=file, caption=cap)

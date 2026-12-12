@@ -7,6 +7,7 @@ from base64 import b64decode
 from pyrogram import filters
 import cloudscraper
 from Extractor import app
+from Extractor.core import ux
 import os
 import base64
 import time
@@ -264,16 +265,15 @@ async def appex_v2_txt(app, message, api, name):
 
         end_time = time.time()
         elapsed_time = end_time - start_time
-        caption = (
-            f"࿇ ══━━ 🏦 ━━══ ࿇\n\n"
-            f"🌀 APP NAME : {app_name}\n"
-            f"============================\n\n"
-            f"🎯 BATCH NAME : {sanitized_course_name}\n"
-            f"🌟 COURSE THUMBNAIL : {cp}\n\n"
-            f"🌐 JOIN US : {join}\n"
-            f"⌛ TIME TAKEN : {elapsed_time:.1f} seconds\n\n"
-            f"❄️ DATE : {time_new}"
-        ) 
+        caption = ux.card(
+            "🎯 BATCH EXTRACTED",
+            f"📱 App: {app_name}\n"
+            f"📚 Batch: {sanitized_course_name}\n"
+            f"🌟 Thumbnail: {cp}\n\n"
+            f"🌐 Join: {join}\n"
+            f"⌛ Time: {elapsed_time:.1f}s\n"
+            f"❄️ Date: {time_new}"
+        )
       #  c_text = (f"**AppName:** {app_name}\n"
                #   f"**BatchName:** {sanitized_course_name}\n"
                 #  f"**Batch Start Date:** {start}\n"
