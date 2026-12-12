@@ -57,11 +57,11 @@ def _is_admin(user_id: int) -> bool:
 
 # ── Pre-built Modern Inline Keyboards (Cleanly Separated: Downloader vs Uploader) ─
 _MAIN_MENU_ROWS = [
-    [InlineKeyboardButton("📥 TXT Downloader (Extractor)", callback_data="menu_downloader_hub_")],
-    [InlineKeyboardButton("🎬 TXT Uploader & DRM", callback_data="menu_uploader_")],
+    [InlineKeyboardButton("📥 Extract TXT", callback_data="menu_downloader_hub_")],
+    [InlineKeyboardButton("🎬 Upload & DRM", callback_data="menu_uploader_")],
     [
-        InlineKeyboardButton("📨 Forwarder & Tools", callback_data="menu_tools_"),
-        InlineKeyboardButton("📖 All Commands (A–Z)", callback_data="menu_az_"),
+        InlineKeyboardButton("📨 Tools", callback_data="menu_tools_"),
+        InlineKeyboardButton("📖 Help", callback_data="menu_az_"),
     ],
 ]
 MAIN_MENU_KB = InlineKeyboardMarkup(_MAIN_MENU_ROWS)
@@ -70,22 +70,13 @@ MAIN_MENU_ADMIN_KB = InlineKeyboardMarkup(
 )
 
 _DOWNLOADER_HUB_ROWS = [
-    [
-        InlineKeyboardButton("🔑 Login Extractors", callback_data="modes_"),
-        InlineKeyboardButton("🔓 No-Login Extractors", callback_data="custom_"),
-    ],
-    [
-        InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_"),
-        InlineKeyboardButton("📚 49 Coaching Apps (A–Z)", callback_data="cpage_0"),
-    ],
-    [
-        InlineKeyboardButton("📓 AppX 1000+ List", callback_data="appxlist"),
-        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
-    ],
+    [InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_")],
+    [InlineKeyboardButton("📚 All Coaching (A–Z)", callback_data="cpage_0")],
     [
         InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
-        InlineKeyboardButton("🧹 Clear Saved Logins", callback_data="cmd_appx_logout_"),
+        InlineKeyboardButton("🔓 No-Login", callback_data="custom_"),
     ],
+    [InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_")],
 ]
 DOWNLOADER_HUB_KB = InlineKeyboardMarkup(
     _DOWNLOADER_HUB_ROWS + [[InlineKeyboardButton("🏠 Main Menu", callback_data="home_")]]
@@ -292,8 +283,12 @@ POPULAR_APPS_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("📖 My Pathshala", callback_data="my_pathshala_"),
     ],
     [
-        InlineKeyboardButton("⬅️ Login Hub", callback_data="modes_"),
-        InlineKeyboardButton("📚 49 Coaching Apps ➡️", callback_data="cpage_0"),
+        InlineKeyboardButton("🧹 Clear Logins", callback_data="cmd_appx_logout_"),
+        InlineKeyboardButton("📚 All Coaching", callback_data="cpage_0"),
+    ],
+    [
+        InlineKeyboardButton("⬅️ Back", callback_data="menu_downloader_hub_"),
+        InlineKeyboardButton("🏠 Home", callback_data="home_"),
     ],
 ])
 
@@ -313,7 +308,7 @@ APPX_VERSIONS_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("📓 AppX A–Z List", callback_data="appxlist"),
     ],
     [
-        InlineKeyboardButton("⬅️ Login Hub", callback_data="modes_"),
+        InlineKeyboardButton("⬅️ Back", callback_data="manual_"),
         InlineKeyboardButton("🏠 Home", callback_data="home_"),
     ],
 ])
@@ -324,32 +319,20 @@ WITHOUT_LOGIN_KB = InlineKeyboardMarkup([
     [InlineKeyboardButton("🎯 ClassPlus (No Login)", callback_data="cpwp")],
     [InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_")],
     [
-        InlineKeyboardButton("🔑 Login Mode", callback_data="modes_"),
-        InlineKeyboardButton("🏠 Main Menu", callback_data="home_"),
+        InlineKeyboardButton("⬅️ Back", callback_data="menu_downloader_hub_"),
+        InlineKeyboardButton("🏠 Home", callback_data="home_"),
     ],
 ])
 
 UPLOADER_MENU_KB = InlineKeyboardMarkup([
+    [InlineKeyboardButton("📤 Upload .TXT / URL", callback_data="cmd_upload_")],
+    [InlineKeyboardButton("⚙️ Settings", callback_data="setttings")],
+    [InlineKeyboardButton("🧰 Converters", callback_data="menu_converters_")],
     [
-        InlineKeyboardButton("📤 Upload .TXT / URL", callback_data="cmd_upload_"),
-        InlineKeyboardButton("⚙️ Full Settings", callback_data="setttings"),
+        InlineKeyboardButton("🛑 Stop", callback_data="cmd_stop_"),
+        InlineKeyboardButton("🧹 Clean", callback_data="cmd_clean_"),
     ],
-    [
-        InlineKeyboardButton("🎞️ Video Quality", callback_data="quality_command"),
-        InlineKeyboardButton("🖼️ Thumbnail", callback_data="thummbnail_command"),
-    ],
-    [
-        InlineKeyboardButton("💧 Watermark", callback_data="wattermark_command"),
-        InlineKeyboardButton("🔑 Platform Tokens", callback_data="set_token_command"),
-    ],
-    [
-        InlineKeyboardButton("🧰 HTML / YT / TXT", callback_data="menu_converters_"),
-        InlineKeyboardButton("🛑 Stop Upload", callback_data="cmd_stop_"),
-    ],
-    [
-        InlineKeyboardButton("🧹 Clean Temp", callback_data="cmd_clean_"),
-        InlineKeyboardButton("🏠 Main Menu", callback_data="home_"),
-    ],
+    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
 ])
 
 CONVERTERS_MENU_KB = InlineKeyboardMarkup([
@@ -365,7 +348,10 @@ CONVERTERS_MENU_KB = InlineKeyboardMarkup([
         InlineKeyboardButton("🍪 Set YT Cookies", callback_data="cmd_cookies_"),
         InlineKeyboardButton("📥 Get YT Cookies", callback_data="cmd_getcookies_"),
     ],
-    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
+    [
+        InlineKeyboardButton("⬅️ Back", callback_data="menu_uploader_"),
+        InlineKeyboardButton("🏠 Home", callback_data="home_"),
+    ],
 ])
 
 TOOLS_MENU_KB = InlineKeyboardMarkup([
@@ -467,7 +453,7 @@ def _build_appx_page_kb(letter: str, page: int = 0) -> tuple[InlineKeyboardMarku
 async def _safe_answer(query, text: str = "", show_alert: bool = False) -> None:
     """Acknowledge callback query safely (ignores expired QUERY_ID_INVALID after mobile reconnects)."""
     try:
-        await _safe_answer(query, text, show_alert=show_alert)
+        await query.answer(text, show_alert=show_alert)
     except Exception:
         pass
 

@@ -44,14 +44,15 @@ START_UPLOADER_TXT = """
 """
 
 DOWNLOADER_HUB_TXT = """
-📥 **TXT DOWNLOADER (EXTRACTOR HUB)**
+📥 **EXTRACT TXT**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Yahan sirf `.txt` nikalne wale saare options hain — Login wale alag aur Without-Login wale alag:</blockquote>
+<blockquote>Course ka `.txt` yahan se nikalo. Jo chahiye wo chuno:</blockquote>
 
-• **🔑 Login Extractors** — AppX, PW, Classplus, 49 Coaching Apps (OTP / ID*Pass / Token + Auto-Save)
-• **🔓 No-Login Extractors** — PW / AppX / ClassPlus without login
-• **📓 AppX 1000+ List & Find API** — Kisi bhi AppX app ka API host dhundo aur extract karo
-• **🔐 Origin / Graphy** — Graphy / Origin courses extractor
+• **🔥 Popular Apps** — AppX, PW, Classplus, CW, Adda, StudyIQ, KD, Utkarsh, Khan & more
+• **📚 All Coaching (A–Z)** — 49 coaching apps ki list
+• **🔐 Origin / Graphy** — Graphy / Origin courses
+• **🔓 No-Login** — PW / AppX / ClassPlus bina login
+• **🔍 Find AppX API** — Kisi bhi AppX app ka API host dhundo
 """
 
 EXTRACTORS_HUB_TXT = """
