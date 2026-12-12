@@ -11,6 +11,7 @@ from Crypto.Util.Padding import pad, unpad
 from base64 import b64decode
 from pyrogram import filters
 from Extractor import app
+from Extractor.core import ux
 from config import CHANNEL_ID, THUMB_URL
 from concurrent.futures import ThreadPoolExecutor, as_completed
 try:
@@ -124,8 +125,7 @@ async def handle_utk_logic(app, m):
     session_manager = SessionManager(app)
     start_time = time.time()
     editable = await m.reply_text(
-        "🔹 <b>UTK EXTRACTOR PRO</b> 🔹\n\n"
-        "Send **ID & Password** in this format: <code>ID*Password</code>"
+        ux.card("🎯 UTKARSH", "ID & Password is format me bhejo: <code>ID*Password</code>")
     )
     
     input1 = await app.listen(chat_id=m.chat.id)
@@ -147,7 +147,7 @@ async def handle_utk_logic(app, m):
                 continue
             else:
                 print(colored(f"❌ Failed to get token: {e}", "red"))
-                await safe_edit_message(editable, "❌ Failed to connect to Utkarsh servers. Please try again later.")
+                await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Utkarsh servers se connect nahi hua, baad me try karo")))
                 return
     
     headers = {
@@ -172,18 +172,18 @@ async def handle_utk_logic(app, m):
             status = dec_logs['status']
             
             if status:
-                await safe_edit_message(editable, "✅ <b>Authentication successful!</b>")
+                await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.ok("Login successful")))
                 print(colored("✅ Login successful!", "green"))
             else:
-                await safe_edit_message(editable, f'❌ Login Failed - {error_message}')
+                await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail(f"Login fail - {error_message}")))
                 print(colored(f"❌ Login failed: {error_message}", "red"))
                 return
         except Exception as e:
-            await safe_edit_message(editable, f'❌ Error during login: {str(e)}')
+            await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail(f"Login error: {str(e)}")))
             print(colored(f"❌ Exception during login: {e}", "red"))
             return
     else:
-        await safe_edit_message(editable, "❌ <b>Invalid format!</b>\n\nPlease send ID and password in this format: <code>ID*Password</code>")
+        await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Galat format, ID aur password is format me bhejo: <code>ID*Password</code>")))
         return
 
     # Fetch course data with better error handling
@@ -196,12 +196,12 @@ async def handle_utk_logic(app, m):
         bdetail = dataxxx.get("data", [])  
         
         if not bdetail:
-            await safe_edit_message(editable, "❌ No courses found in your account.")
+            await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Account me koi course nahi mila")))
             print(colored("⚠️ No courses found in user account", "yellow"))
             return
             
         cool = ""
-        FFF = "🔸 <b>BATCH INFORMATION</b> 🔸"
+        FFF = "🎯 UTKARSH BATCHES"
         Batch_ids = ''
         
         print(colored(f"📚 Found {len(bdetail)} courses:", "cyan"))
@@ -217,21 +217,22 @@ async def handle_utk_logic(app, m):
             Batch_ids += str(id) + '&'
         Batch_ids = Batch_ids.rstrip('&')
         
-        login_msg = f'<b>✅ {appname} Login Successful</b>\n'    
-        login_msg += f'\n<b>🆔 Credentials:</b> <code>{raw_text}</code>\n\n'
-        login_msg += f'\n\n<b>📚 Available Batches</b>\n\n{cool}'    
+        login_msg = ux.card(f"🎯 {appname.upper()} LOGIN", ux.ok("Login successful") + f"\n\n{cool}")
         
         # Send login info to log channel
         copiable = await app.send_message(txt_dump, login_msg)
         
         # Send formatted batch info to user
-        await safe_edit_message(editable, f'{FFF}\n\n{cool}')
+        await safe_edit_message(editable, ux.card(FFF, cool))
     
         # Ask for batch ID selection
         editable1 = await m.reply_text(
-            f"<b>📥 Send the Batch ID to download</b>\n\n"
-            f"<b>💡 For ALL batches:</b> <code>{Batch_ids}</code>\n\n"
-            f"<i>Supports multiple IDs separated by '&'</i>"
+            ux.card(
+                "🎯 UTKARSH",
+                "👉 Download ke liye Batch ID bhejo\n\n"
+                f"Sabhi batches ke liye: <code>{Batch_ids}</code>\n"
+                "Multiple IDs '&' se alag karke bhejo"
+            )
         )
         
         user_id = int(m.chat.id)
@@ -250,12 +251,12 @@ async def handle_utk_logic(app, m):
         for batch_id in batch_ids:
             batch_id = batch_id.strip()  # Clean input
             start_time = datetime.datetime.now()
-            progress_msg = await m.reply_text(f"⏳ <b>Processing batch ID:</b> <code>{batch_id}</code>...")
+            progress_msg = await m.reply_text(ux.card("🎯 UTKARSH", ux.working(f"Batch start: <code>{batch_id}</code>")))
             
             # Get batch name
             bname = next((x['title'] for x in bdetail if str(x['id']) == batch_id), None)
             if not bname:
-                await safe_edit_message(progress_msg, f"❌ Batch ID <code>{batch_id}</code> not found!")
+                await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch ID <code>{batch_id}</code> nahi mila")))
                 continue
                 
             print(colored(f"\n📦 Processing batch: {bname} (ID: {batch_id})", "cyan"))
@@ -280,7 +281,7 @@ async def handle_utk_logic(app, m):
                 subject = res4_json.get("data", [])
                 
                 if not subject:
-                    await safe_edit_message(progress_msg, f"❌ No subjects found in batch <code>{batch_id}</code>")
+                    await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch <code>{batch_id}</code> me koi subject nahi mila")))
                     continue
                     
                 subjID = "&".join([id["id"] for id in subject])
@@ -295,10 +296,10 @@ async def handle_utk_logic(app, m):
                     print(colored(f"✅ Successfully extracted {len(all_urls)} URLs from batch {bname}", "green"))
                     await login(app, user_id, m, all_urls, start_time, bname, batch_id, progress_msg, app_name="Utkarsh")
                 else:
-                    await safe_edit_message(progress_msg, f"⚠️ No content URLs found in batch <code>{bname}</code>")
+                    await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch <code>{bname}</code> me koi content nahi mila")))
             except Exception as e:
                 print(colored(f"❌ Error processing batch {batch_id}: {e}", "red"))
-                await safe_edit_message(progress_msg, f"❌ Error processing batch: {str(e)}")
+                await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch error: {str(e)}")))
         
         # Logout after processing all batches
         try:
@@ -312,7 +313,7 @@ async def handle_utk_logic(app, m):
             
     except Exception as e:
         print(colored(f"❌ Error fetching courses: {e}", "red"))
-        await safe_edit_message(editable, f"❌ Error fetching your courses: {str(e)}")
+        await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail(f"Courses fetch error: {str(e)}")))
         return
     finally:
         await session_manager.release()
@@ -335,10 +336,9 @@ async def process_single_subject(app, subject_id, subject_list, batch_id, header
     last_update_time = 0
     
     # Initial progress update
-    progress_text = (
-        f"🔄 <b>Processing Large Batch</b>\n"
-        f"├─ Subject: {current_subject}/{total_subjects}\n"
-        f"└─ Current: <code>{topicName}</code>"
+    progress_text = ux.card(
+        "🎯 UTKARSH",
+        ux.working(f"Subject {current_subject}/{total_subjects}") + f"\n📂 {topicName}"
     )
     last_update_time = await update_progress_safely(progress_msg, progress_text, last_update_time, 5)
     
@@ -425,14 +425,10 @@ async def process_single_subject(app, subject_id, subject_list, batch_id, header
                             elapsed = current_time - start_time
                             eta = (elapsed / processed_topics) * (total_topics - processed_topics) if processed_topics > 0 else 0
                             
-                            progress_text = (
-                                f"🔄 <b>Processing Large Batch</b>\n"
-                                f"├─ Subject: {current_subject}/{total_subjects}\n"
-                                f"├─ Name: <code>{topicName}</code>\n"
-                                f"├─ Topics: {processed_topics}/{total_topics}\n"
-                                f"├─ Links: {len(all_topic_urls)}\n"
-                                f"├─ Time: {str(timedelta(seconds=int(elapsed)))}\n"
-                                f"└─ ETA: {str(timedelta(seconds=int(eta)))}"
+                            progress_text = ux.card(
+                                "🎯 UTKARSH",
+                                ux.working(f"Subject {current_subject}/{total_subjects} — {topicName}") +
+                                f"\n📑 Topics: {processed_topics}/{total_topics}\n🔗 Links: {len(all_topic_urls)}\n⏱ {str(timedelta(seconds=int(elapsed)))} · ETA {str(timedelta(seconds=int(eta)))}"
                             )
                             last_update_time = await update_progress_safely(progress_msg, progress_text, last_update_time)
                             
@@ -587,12 +583,10 @@ async def process_batch_subjects(app, subject_ids, subject_list, batch_id, heade
                 elapsed = current_time - batch_start_time
                 eta = (elapsed / idx) * (total_subjects - idx) if idx > 0 else 0
                 
-                progress_text = (
-                    f"📦 <b>Large Batch Progress</b>\n"
-                    f"├─ Completed: {idx}/{total_subjects} subjects\n"
-                    f"├─ Total Links: {len(all_urls)}\n"
-                    f"├─ Time: {str(timedelta(seconds=int(elapsed)))}\n"
-                    f"└─ ETA: {str(timedelta(seconds=int(eta)))}"
+                progress_text = ux.card(
+                    "🎯 UTKARSH",
+                    ux.working(f"{idx}/{total_subjects} subjects done") +
+                    f"\n🔗 Links: {len(all_urls)}\n⏱ {str(timedelta(seconds=int(elapsed)))} · ETA {str(timedelta(seconds=int(eta)))}"
                 )
                 last_update_time = await update_progress_safely(progress_msg, progress_text, last_update_time)
             
@@ -610,7 +604,7 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
         bname = await sanitize_bname(bname)
         file_path = f"{bname}.txt"
         
-        await safe_edit_message(progress_msg, "💾 Creating file with extracted URLs...")
+        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.working("File bana rahe hain...")))
         
         async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
             await f.writelines([url + '\n' for url in all_urls])
@@ -636,26 +630,24 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
         minutes, seconds = divmod(duration.total_seconds(), 60)
         
         # Prepare modern caption with emojis and formatting
-        caption = (
-            f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-            f"📱 <b>APP:</b> {app_name}\n"
-            f"📚 <b>BATCH:</b> {bname} (ID: {batch_id})\n"
-            f"⏱ <b>EXTRACTION TIME:</b> {int(minutes):02d}:{int(seconds):02d}\n"
-            f"📅 <b>DATE:</b> {formatted_time} IST\n\n"
-            f"📊 <b>CONTENT STATS</b>\n"
-            f"├─ 📁 Total Links: {len(all_urls)}\n"
-            f"├─ 🎬 Videos: {video_count}\n"
-            f"├─ 📄 PDFs: {pdf_count}\n"
-            f"├─ 🖼 Images: {image_count}\n"
-            f"├─ 📑 Documents: {doc_count}\n"
-            f"├─ 📦 Others: {other_count}\n"
-            f"└─ 🔐 Protected: {drm_count}\n\n"
-            f"🚀 <b>Extracted by</b>: @{(await app.get_me()).username}\n\n"
-            f"<code>╾───•𝐏𝐑𝐎 𝐄𝐗𝐓𝐑𝐀𝐂𝐓𝐎𝐑 🫵 •───╼</code>"
+        caption = ux.card(
+            f"🎯 {app_name.upper()} EXTRACTED",
+            f"📱 App: {app_name}\n"
+            f"📚 Batch: {bname} (ID: {batch_id})\n"
+            f"⏱ Time: {int(minutes):02d}:{int(seconds):02d}\n"
+            f"📅 Date: {formatted_time} IST\n\n"
+            f"📁 Total: {len(all_urls)}\n"
+            f"🎬 Videos: {video_count}\n"
+            f"📄 PDFs: {pdf_count}\n"
+            f"🖼 Images: {image_count}\n"
+            f"📑 Docs: {doc_count}\n"
+            f"📦 Others: {other_count}\n"
+            f"🔐 Protected: {drm_count}\n\n"
+            f"🚀 Extracted by: @{(await app.get_me()).username}"
         )
         
         # Send file with thumbnail
-        await safe_edit_message(progress_msg, "📤 Uploading file with extracted links...")
+        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.working("File upload kar rahe hain...")))
         
         try:
             # Download thumbnail if available
@@ -698,12 +690,12 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
             print(colored(f"⏱️ Process took: {int(minutes):02d}:{int(seconds):02d}", "white"))
             
         except Exception as e:
-            await safe_edit_message(progress_msg, f"❌ Error sending file: {str(e)}")
+            await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"File bhejne me error: {str(e)}")))
             print(colored(f"❌ Error sending file: {e}", "red"))
             
     except Exception as e:
         print(colored(f"❌ Error in login function: {e}", "red"))
-        await safe_edit_message(progress_msg, f"❌ Error: {str(e)}")
+        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Error: {str(e)}")))
 
 async def sanitize_bname(bname, max_length=50):
     """Clean batch name for safe file operations with advanced sanitization"""

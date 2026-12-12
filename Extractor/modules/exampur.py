@@ -6,6 +6,7 @@ from pyrogram import Client, filters
 from pyrogram.types import *
 import cloudscraper
 from Extractor import app
+from Extractor.core import ux
 from datetime import datetime
 import pytz
 import logging
@@ -21,24 +22,28 @@ async def exampur_txt(app, message):
         
         # Initial message
         editable = await message.reply_text(
-            "🔹 <b>EXAMPUR EXTRACTOR PRO</b> 🔹\n\n"
-            "Send login details in this format:\n"
-            "1️⃣ <b>ID*Password:</b> <code>ID*Password</code>\n"
-            "2️⃣ <b>Token:</b> <code>your_token</code>\n\n"
-            "<i>Example:</i>\n"
-            "- ID*Pass: <code>user@mail.com*pass123</code>\n"
-            "- Token: <code>eyJhbGciOiJ...</code>"
+            ux.card(
+                "🎯 EXAMPUR",
+                "Login details in format me bhejo:\n"
+                "1️⃣ ID*Password: <code>ID*Password</code>\n"
+                "2️⃣ Token: <code>your_token</code>\n\n"
+                "Example:\n"
+                "<code>user@mail.com*pass123</code>\n"
+                "<code>eyJhbGciOiJ...</code>"
+            )
         )
 
         # Get login details
         input1 = await app.ask(message.chat.id, 
-            "🔹 <b>EXAMPUR EXTRACTOR PRO</b> 🔹\n\n"
-            "Send login details in this format:\n"
-            "1️⃣ <b>ID*Password:</b> <code>ID*Password</code>\n"
-            "2️⃣ <b>Token:</b> <code>your_token</code>\n\n"
-            "<i>Example:</i>\n"
-            "- ID*Pass: <code>user@mail.com*pass123</code>\n"
-            "- Token: <code>eyJhbGciOiJ...</code>"
+            ux.card(
+                "🎯 EXAMPUR",
+                "Login details in format me bhejo:\n"
+                "1️⃣ ID*Password: <code>ID*Password</code>\n"
+                "2️⃣ Token: <code>your_token</code>\n\n"
+                "Example:\n"
+                "<code>user@mail.com*pass123</code>\n"
+                "<code>eyJhbGciOiJ...</code>"
+            )
         )
         raw_text = input1.text
         await input1.delete()
@@ -80,8 +85,7 @@ async def exampur_txt(app, message):
                 output = json.loads(res)
                 if 'data' not in output or 'authToken' not in output['data']:
                     await editable.edit_text(
-                        "❌ <b>Login Failed</b>\n\n"
-                        "Please check your credentials and try again."
+                        ux.card("🎯 EXAMPUR", ux.fail("Login fail, credentials check karke dobara try karo"))
                     )
                     return
                 token = output["data"]["authToken"]
@@ -93,9 +97,7 @@ async def exampur_txt(app, message):
                 }
         except Exception as e:
             await editable.edit_text(
-                "❌ <b>Login Failed</b>\n\n"
-                f"Error: <code>{str(e)}</code>\n\n"
-                "Please check your credentials and try again."
+                ux.card("🎯 EXAMPUR", ux.fail(f"Login fail: <code>{str(e)}</code>") + "\nCredentials check karke dobara try karo")
             )
             return
 
@@ -104,16 +106,14 @@ async def exampur_txt(app, message):
             res1 = requests.get("https://auth.exampurcache.xyz/mycourses", headers=hdr1)
             if res1.status_code != 200:
                 await editable.edit_text(
-                    "❌ <b>Failed to fetch courses</b>\n\n"
-                    "Please check your login details and try again."
+                    ux.card("🎯 EXAMPUR", ux.fail("Courses fetch nahi hue, login details check karo"))
                 )
                 return
 
             b_data = res1.json()['data']
             if not b_data:
                 await editable.edit_text(
-                    "❌ <b>No Batches Found</b>\n\n"
-                    "You don't have any batches available."
+                    ux.card("🎯 EXAMPUR", ux.fail("Koi batch nahi mila"))
                 )
                 return
 
@@ -123,15 +123,11 @@ async def exampur_txt(app, message):
                 batch_text += f"<code>{data['_id']}</code> - <b>{data['title']}</b> 💰\n\n"
 
             await editable.edit_text(
-                f"✅ <b>Login Successful!</b>\n\n"
-                f"🆔 <b>Credentials:</b> <code>{raw_text}</code>\n\n"
-                f"📚 <b>Available Batches:</b>\n\n{batch_text}"
+                ux.card("🎯 EXAMPUR BATCHES", ux.ok("Login successful") + f"\n\n{batch_text}")
             )
         except Exception as e:
             await editable.edit_text(
-                "❌ <b>Failed to fetch courses</b>\n\n"
-                f"Error: <code>{str(e)}</code>\n\n"
-                "Please check your login details and try again."
+                ux.card("🎯 EXAMPUR", ux.fail(f"Courses fetch error: <code>{str(e)}</code>"))
             )
             return
 
@@ -139,15 +135,14 @@ async def exampur_txt(app, message):
             # Ask for batch selection
             input2 = await app.ask(
                 message.chat.id,
-                "<b>📥 Send the Batch ID to download</b>"
+                ux.card("🎯 EXAMPUR", "👉 Download ke liye Batch ID bhejo")
             )
             batch_id = input2.text.strip()
             await input2.delete()
 
             # Fetch subjects
             progress_msg = await message.reply_text(
-                "🔄 <b>Processing Large Batch</b>\n"
-                f"└─ Initializing batch: <code>{batch_id}</code>"
+                ux.card("🎯 EXAMPUR", ux.working(f"Batch start: <code>{batch_id}</code>"))
             )
 
             scraper = cloudscraper.create_scraper()
@@ -155,7 +150,7 @@ async def exampur_txt(app, message):
             output0 = json.loads(html)
             
             if 'data' not in output0:
-                await progress_msg.edit_text("❌ <b>Invalid batch ID or batch not found</b>")
+                await progress_msg.edit_text(ux.card("🎯 EXAMPUR", ux.fail("Galat batch ID ya batch nahi mila")))
                 return
 
             subjID = output0["data"]
@@ -168,9 +163,12 @@ async def exampur_txt(app, message):
             # Ask for topic selection
             input4 = await app.ask(
                 message.chat.id,
-                "<b>📥 Select Topics to Download</b>\n\n"
-                f"<b>💡 For ALL topics:</b> <code>{topic_ids_str}</code>\n\n"
-                "<i>Separate multiple IDs with '&' (e.g. 1&2&3)</i>"
+                ux.card(
+                    "🎯 EXAMPUR",
+                    "👉 Download ke liye Topics select karo\n\n"
+                    f"Sabhi topics ke liye: <code>{topic_ids_str}</code>\n"
+                    "Multiple IDs '&' se alag karke bhejo (jaise 1&2&3)"
+                )
             )
             selected_topics = input4.text.strip()
             await input4.delete()
@@ -181,9 +179,7 @@ async def exampur_txt(app, message):
             total_topics = len(selected_topics.split('&'))
         except Exception as e:
             await message.reply_text(
-                "❌ <b>Failed to process batch</b>\n\n"
-                f"Error: <code>{str(e)}</code>\n\n"
-                "Please check your batch ID and try again."
+                ux.card("🎯 EXAMPUR", ux.fail(f"Batch process error: <code>{str(e)}</code>") + "\nBatch ID check karke dobara try karo")
             )
             return
 
@@ -192,10 +188,10 @@ async def exampur_txt(app, message):
                 topic_id = topic_id.strip()
                 
                 await progress_msg.edit_text(
-                    "🔄 <b>Processing Large Batch</b>\n"
-                    f"├─ Progress: {processed}/{total_topics} topics\n"
-                    f"├─ Current: <code>{topic_id}</code>\n"
-                    f"└─ Links found: {len(all_urls)}"
+                    ux.card(
+                        "🎯 EXAMPUR",
+                        ux.working(f"{processed}/{total_topics} topics") + f"\n📂 {topic_id}\n🔗 Links: {len(all_urls)}"
+                    )
                 )
 
                 # Fetch topic content
@@ -223,7 +219,7 @@ async def exampur_txt(app, message):
                 processed += 1
 
             if not all_urls:
-                await progress_msg.edit_text("❌ <b>No content found in selected topics</b>")
+                await progress_msg.edit_text(ux.card("🎯 EXAMPUR", ux.fail("Selected topics me koi content nahi mila")))
                 return
 
             # Save and send file
@@ -243,20 +239,19 @@ async def exampur_txt(app, message):
                 f.write('\n'.join(all_urls))
 
             # Prepare caption
-            caption = (
-                f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-                f"📱 <b>APP:</b> Exampur\n"
-                f"📚 <b>BATCH ID:</b> {batch_id}\n"
-                f"⏱ <b>EXTRACTION TIME:</b> {int(minutes):02d}:{int(seconds):02d}\n"
-                f"📅 <b>DATE:</b> {datetime.now(pytz.timezone('Asia/Kolkata')).strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
-                f"📊 <b>CONTENT STATS</b>\n"
-                f"├─ 📁 Total Links: {len(all_urls)}\n"
-                f"├─ 🎬 Videos: {video_count}\n"
-                f"├─ 📄 PDFs: {pdf_count}\n"
-                f"├─ 📑 Documents: {doc_count}\n"
-                f"└─ 🔐 Protected: {drm_count}\n\n"
-                f"🚀 <b>Extracted by:</b> @{(await app.get_me()).username}\n\n"
-                f"<code>╾───• {BOT_TEXT} •───╼</code>"
+            caption = ux.card(
+                "🎯 EXAMPUR EXTRACTED",
+                f"📱 App: Exampur\n"
+                f"📚 Batch ID: {batch_id}\n"
+                f"⏱ Time: {int(minutes):02d}:{int(seconds):02d}\n"
+                f"📅 Date: {datetime.now(pytz.timezone('Asia/Kolkata')).strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
+                f"📁 Total: {len(all_urls)}\n"
+                f"🎬 Videos: {video_count}\n"
+                f"📄 PDFs: {pdf_count}\n"
+                f"📑 Docs: {doc_count}\n"
+                f"🔐 Protected: {drm_count}\n\n"
+                f"🚀 Extracted by: @{(await app.get_me()).username}\n"
+                f"{BOT_TEXT}"
             )
 
             # Send file
@@ -273,25 +268,20 @@ async def exampur_txt(app, message):
                 pass
 
             await progress_msg.edit_text(
-                "✅ <b>Extraction completed successfully!</b>\n\n"
-                f"📊 𝗙𝗶𝗻𝗮𝗹 𝗦𝘁𝗮𝘁𝘂𝘀:\n"
-                f"📚 Processed {total_topics} topics\n"
-                f"📤 File has been uploaded\n\n"
-                f"Thank you for using 𝐏𝐑𝐎 𝐄𝐗𝐓𝐑𝐀𝐂𝐓𝐎𝐑 🫵! 🌟"
+                ux.card(
+                    "🎯 EXAMPUR",
+                    ux.ok("Extraction complete") + f"\n📚 Topics: {total_topics}\n📤 File bhej diya"
+                )
             )
         except Exception as e:
             await message.reply_text(
-                "❌ <b>Failed to process topics</b>\n\n"
-                f"Error: <code>{str(e)}</code>\n\n"
-                "Please try again or contact support."
+                ux.card("🎯 EXAMPUR", ux.fail(f"Topics process error: <code>{str(e)}</code>") + "\nDobara try karo")
             )
             return
     except Exception as e:
         logger.error(f"Error in exampur_txt: {e}")
         await message.reply_text(
-            "❌ <b>An error occurred</b>\n\n"
-            f"Error details: <code>{str(e)}</code>\n\n"
-            "Please try again or contact support."
+            ux.card("🎯 EXAMPUR", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
         )
 
 

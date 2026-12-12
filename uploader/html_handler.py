@@ -7,6 +7,7 @@ import subprocess
 # PW player token for .txt → .html links (set PW_TOKEN in .env if you use it)
 your_working_token = os.environ.get("PW_TOKEN", "")
 from vars import CREDIT
+from Extractor.core import ux
 from pyrogram import Client
 from pyrogram.types import Message
 
@@ -440,18 +441,18 @@ def download_video(url, output_path):
 #======================================================================================================================================================================================
 
 async def html_handler(bot: Client, message: Message):
-    editable = await message.reply_text("𝐖𝐞𝐥𝐜𝐨𝐦𝐞! 𝐏𝐥𝐞𝐚𝐬𝐞 𝐮𝐩𝐥𝐨𝐚𝐝 𝐚 .𝐭𝐱𝐭 𝐟𝐢𝐥𝐞 𝐜𝐨𝐧𝐭𝐚𝐢𝐧𝐢𝐧𝐠 𝐔𝐑𝐋𝐬.✓")
+    editable = await message.reply_text(ux.card("🌐 TXT → HTML", "URLs wali .txt file bhejo"))
     try:
         input: Message = await bot.listen(editable.chat.id, timeout=120)
     except asyncio.TimeoutError:
-        await editable.edit_text("⌛ No file received. Send /t2h again when ready.")
+        await editable.edit_text(ux.card("🌐 TXT → HTML", ux.fail("Koi file nahi mili, taiyaar ho to /t2h dobara bhejo")))
         return
     if input.document and (input.document.file_name or "").lower().endswith('.txt'):
         file_path = await input.download()
         file_name, ext = os.path.splitext(os.path.basename(file_path))
         b_name = file_name.replace('_', ' ')
     else:
-        await message.reply_text("**• Invalid file input.**")
+        await message.reply_text(ux.card("🌐 TXT → HTML", ux.fail("Galat file, .txt file bhejo")))
         return
            
     with open(file_path, "r", encoding="utf-8", errors="replace") as f:
@@ -466,7 +467,7 @@ async def html_handler(bot: Client, message: Message):
     with open(html_file_path, "w", encoding="utf-8") as f:
         f.write(html_content)
 
-    await message.reply_document(document=html_file_path, caption=f"✅𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞!\n<blockquote><b>`{b_name}`</b></blockquote>\n❖**Open in Chrome.**\n\n🌟**Extracted By : {CREDIT}**")
+    await message.reply_document(document=html_file_path, caption=ux.card("🌐 TXT → HTML", ux.ok(f"Ho gaya: {b_name}") + f"\n👉 Chrome me kholo\n🌟 Extracted By: {CREDIT}"))
     os.remove(file_path)
     os.remove(html_file_path)
     

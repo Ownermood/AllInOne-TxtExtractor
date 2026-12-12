@@ -9,6 +9,7 @@ import aiohttp
 from pyrogram import Client, filters
 import os
 from Extractor import app
+from Extractor.core import ux
 import cloudscraper
 import concurrent.futures
 import re
@@ -33,14 +34,14 @@ s = cloudscraper.create_scraper()
 @app.on_message(filters.command(["cp", "classplus"]))
 async def classplus_txt(app, message):
     # Step 1: Ask for details
-    details = await app.ask(message.chat.id, 
-        "🔹 <b>UG EXTRACTOR PRO</b> 🔹\n\n"
-        "Send **ID & Password** in this format:\n"
+    details = await app.ask(message.chat.id, ux.card(
+        "🎯 CLASSPLUS LOGIN",
+        "ID aur Mobile is format me bhejo:\n"
         "<code>ORG_CODE*Mobile</code>\n\n"
-        "Example:\n"
-        "- <code>ABCD*9876543210</code>\n"
-        "- <code>eyJhbGciOiJIUzI1NiIsInR5cCI6...</code>"
-    )
+        "<b>Example</b>\n"
+        "• <code>ABCD*9876543210</code>\n"
+        "• Token: <code>eyJhbGciOiJIUzI1NiIsInR5cCI6...</code>",
+    ))
     user_input = details.text.strip()
 
     if "*" in user_input:
@@ -81,12 +82,10 @@ async def classplus_txt(app, message):
                 print(session_id)
 
                 # Step 4: Ask for OTP
-                user_otp = await app.ask(message.chat.id, 
-                    "📱 <b>OTP Verification</b>\n\n"
-                    "OTP has been sent to your mobile number.\n"
-                    "Please enter the OTP to continue.", 
-                    timeout=300
-                )
+                user_otp = await app.ask(message.chat.id, ux.card(
+                    "🎯 CLASSPLUS LOGIN",
+                    ux.ok("OTP aapke mobile pe chala gaya") + "\n" + ux.info("Apna OTP yahan bhejo"),
+                ), timeout=300)
 
                 if user_otp.text.isdigit():
                     otp = user_otp.text.strip()
@@ -113,16 +112,14 @@ async def classplus_txt(app, message):
                             # OTP Verified - Proceed with Login
                             token = verify_data['data']['token']
                             s.headers['x-access-token'] = token
-                            await message.reply_text(
-                                "✅ <b>Login Successful!</b>\n\n"
-                                "🔑 <b>Your Access Token:</b>\n"
-                                f"<code>{token}</code>"
-                            )
-                            await app.send_message(PREMIUM_LOGS, 
-                                "✅ <b>New Login Alert</b>\n\n"
-                                "🔑 <b>Access Token:</b>\n"
-                                f"<code>{token}</code>"
-                            )
+                            await message.reply_text(ux.card(
+                                "🎯 CLASSPLUS LOGIN",
+                                ux.ok("Login ho gaya — session save ho gaya") + f"\n🔑 Token: <code>{token}</code>",
+                            ))
+                            await app.send_message(PREMIUM_LOGS, ux.card(
+                                "🎯 CLASSPLUS LOGIN",
+                                ux.ok("New login") + f"\n🔑 Token: <code>{token}</code>",
+                            ))
                             
 
                             headers = {
@@ -138,7 +135,7 @@ async def classplus_txt(app, message):
                                 s.session_data = {"token": token, "courses": {course["id"]: course["name"] for course in courses}}
                                 await fetch_batches(app, message, org_name)
                             else:
-                                await message.reply("NO BATCH FOUND ")
+                                await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("Koi batch nahi mila")))
 
 
                     elif verify_response.status_code == 201:
@@ -168,8 +165,8 @@ async def classplus_txt(app, message):
                             token = abcdefg_data['data']['token']
                             s.headers['x-access-token'] = token
                         
-                            await message.reply_text(f"<blockquote> Login successful! Your access token for future use:\n\n`{token}` </blockquote>")
-                            await app.send_message(PREMIUM_LOGS, f"<blockquote>Login successful! Your access token for future use:\n\n`{token}` </blockquote>")
+                            await message.reply_text(ux.card("🎯 CLASSPLUS LOGIN", ux.ok("Login ho gaya — session save ho gaya") + f"\n🔑 Token: <code>{token}</code>"))
+                            await app.send_message(PREMIUM_LOGS, ux.card("🎯 CLASSPLUS LOGIN", ux.ok("New login") + f"\n🔑 Token: <code>{token}</code>"))
                     
                     elif verify_response.status_code == 409:
 
@@ -200,8 +197,8 @@ async def classplus_txt(app, message):
                             token = abcdefg_data['data']['token']
                             s.headers['x-access-token'] = token
                         
-                            await message.reply_text(f"<blockquote> Login successful! Your access token for future use:\n\n`{token}` </blockquote>")
-                            await app.send_message(PREMIUM_LOGS, f"<blockquote>Login successful! Your access token for future use:\n\n`{token}` </blockquote>")
+                            await message.reply_text(ux.card("🎯 CLASSPLUS LOGIN", ux.ok("Login ho gaya — session save ho gaya") + f"\n🔑 Token: <code>{token}</code>"))
+                            await app.send_message(PREMIUM_LOGS, ux.card("🎯 CLASSPLUS LOGIN", ux.ok("New login") + f"\n🔑 Token: <code>{token}</code>"))
                             
 
                             headers = {
@@ -218,9 +215,9 @@ async def classplus_txt(app, message):
                                 await fetch_batches(app, message, org_name)
                             
                             else:
-                                await message.reply("Failed to verify OTP. Please try again.")
+                                await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("OTP verify nahi hua, dobara try karo")))
                         else:
-                            await message.reply("NO BATCH FOUND OR ENTERED OTP IS NOT CORRECT .")
+                            await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("Koi batch nahi mila ya OTP galat tha")))
                     else:
                         email = str(uuid.uuid4()).replace('-', '') + "@gmail.com"
                         abcdefg_payload = {
@@ -249,8 +246,8 @@ async def classplus_txt(app, message):
                             token = abcdefg_data['data']['token']
                             s.headers['x-access-token'] = token
                         
-                            await message.reply_text(f"<blockquote> Login successful! Your access token for future use:\n\n`{token}` </blockquote>")
-                            await app.send_message(PREMIUM_LOGS, f"<blockquote>Login successful! Your access token for future use:\n\n`{token}` </blockquote>")
+                            await message.reply_text(ux.card("🎯 CLASSPLUS LOGIN", ux.ok("Login ho gaya — session save ho gaya") + f"\n🔑 Token: <code>{token}</code>"))
+                            await app.send_message(PREMIUM_LOGS, ux.card("🎯 CLASSPLUS LOGIN", ux.ok("New login") + f"\n🔑 Token: <code>{token}</code>"))
                             
 
                             headers = {
@@ -266,14 +263,14 @@ async def classplus_txt(app, message):
                                 s.session_data = {"token": token, "courses": {course["id"]: course["name"] for course in courses}}
                                 await fetch_batches(app, message, org_name)
                             else:
-                                await message.reply("NO BATCH FOUND ")
+                                await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("Koi batch nahi mila")))
                         else:
-                            await message.reply("wrong OTP ")
+                            await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("Galat OTP")))
                 else:
-                    await message.reply("Failed to generate OTP. Please check your details and try again.")
+                    await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("OTP generate nahi hua, details check karke dobara try karo")))
 
         except Exception as e:
-            await message.reply(f"Error: {str(e)}")
+            await message.reply(ux.card("🎯 CLASSPLUS", ux.fail(f"Error: {str(e)}")))
 
     elif len(user_input) > 20:
         a = f"CLASSPLUS LOGIN SUCCESSFUL FOR\n\n<blockquote>`{user_input}`</blockquote>"
@@ -315,9 +312,9 @@ async def classplus_txt(app, message):
 
             await fetch_batches(app, message, org_name)
         else:
-            await message.reply("Invalid token. Please try again.")
+            await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("Galat token, dobara try karo")))
     else:
-        await message.reply("Invalid input. Please send details in the correct format.")
+        await message.reply(ux.card("🎯 CLASSPLUS", ux.fail("Galat input, sahi format me details bhejo")))
 
 
 
@@ -329,17 +326,17 @@ async def fetch_batches(app, message, org_name):
         
         
       
-        text = "📚 <b>Available Batches</b>\n\n"
         course_list = []
+        lines = ""
         for idx, (course_id, course_name) in enumerate(courses.items(), start=1):
-            text += f"{idx}. <code>{course_name}</code>\n"
+            lines += f"{idx}. <code>{course_name}</code>\n"
             course_list.append((idx, course_id, course_name))
-        
+
+        text = ux.card("🎯 CLASSPLUS BATCHES", lines)
         await app.send_message(PREMIUM_LOGS, f"<blockquote>{text}</blockquote>")
         selected_index = await app.ask(
-            message.chat.id, 
-            f"{text}\n"
-            "Send the index number of the batch to download.", 
+            message.chat.id,
+            ux.card("🎯 CLASSPLUS BATCHES", lines + "\n👉 Batch ka index number bhejo."),
             timeout=180
         )
         
@@ -352,28 +349,24 @@ async def fetch_batches(app, message, org_name):
                 
                 await app.send_message(
                     message.chat.id,
-                    "🔄 <b>Processing Course</b>\n"
-                    f"└─ Current: <code>{selected_course_name}</code>"
+                    ux.card("🎯 CLASSPLUS", ux.working(f"Batch: <code>{selected_course_name}</code>"))
                 )
                 await extract_batch(app, message, org_name, selected_course_id)
             else:
                 await app.send_message(
                     message.chat.id,
-                    "❌ <b>Invalid Input!</b>\n\n"
-                    "Please send a valid index number from the list."
+                    ux.card("🎯 CLASSPLUS", ux.fail("List me se sahi index number bhejo"))
                 )
         else:
             await app.send_message(
                 message.chat.id,
-                "❌ <b>Invalid Input!</b>\n\n"
-                "Please send a valid index number."
+                ux.card("🎯 CLASSPLUS", ux.fail("Sahi index number bhejo"))
             )
               
     else:
         await app.send_message(
             message.chat.id,
-            "❌ <b>No Batches Found</b>\n\n"
-            "Please check your credentials and try again."
+            ux.card("🎯 CLASSPLUS", ux.fail("Koi batch nahi mila, credentials check karke dobara try karo"))
         )
 
 
@@ -466,18 +459,17 @@ async def extract_batch(app, message, org_name, batch_id):
         total_links = len(extracted_data)
         other_count = total_links - (video_count + pdf_count)
         
-        caption = (
-            f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-            f"📱 <b>APP:</b> {org_name}\n"
-            f"📚 <b>BATCH:</b> {batch_name}\n"
-            f"📅 <b>DATE:</b> {time_new} IST\n\n"
-            f"📊 <b>CONTENT STATS</b>\n"
-            f"├─ 📁 Total Links: {total_links}\n"
-            f"├─ 🎬 Videos: {video_count}\n"
-            f"├─ 📄 PDFs: {pdf_count}\n"
-            f"└─ 📦 Others: {other_count}\n\n"
-            f"🚀 <b>Extracted by</b>: @{(await app.get_me()).username}\n\n"
-            f"<code>╾───• {BOT_TEXT} •───╼</code>"
+        caption = ux.card(
+            "🎯 CLASSPLUS EXTRACTED",
+            f"📱 App: {org_name}\n"
+            f"📚 Batch: {batch_name}\n"
+            f"📅 Date: {time_new} IST\n\n"
+            f"📁 Total: {total_links}\n"
+            f"🎬 Videos: {video_count}\n"
+            f"📄 PDFs: {pdf_count}\n"
+            f"📦 Others: {other_count}\n\n"
+            f"🚀 Extracted by: @{(await app.get_me()).username}\n"
+            f"{BOT_TEXT}"
         )
 
         await app.send_document(message.chat.id, file_path, caption=caption)

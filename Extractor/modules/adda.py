@@ -10,6 +10,7 @@ from pyrogram import Client, filters
 import os
 import requests
 from Extractor import app
+from Extractor.core import ux
 from config import PREMIUM_LOGS, join,BOT_TEXT
 from datetime import datetime
 import pytz
@@ -21,20 +22,21 @@ time_new = current_time.strftime("%d-%m-%Y %I:%M %p")
 @app.on_message(filters.command(["adda"]))
 async def adda_command_handler(app, m):
     try:
-        e_message = await app.ask(m.chat.id, 
-            "🎓 <b>UG EXTRACTOR PRO</b> 🎓\n\n"
-            "Send **ID & Password** of ADDA 247 in this format:\n"
-            "<code>email*password</code>\n\n"
-            "Example:\n"
-            "- <code>user@gmail.com*password123</code>"
+        e_message = await app.ask(m.chat.id,
+            ux.card(
+                "🎯 ADDA 247",
+                "ADDA 247 ki ID & Password is format me bhejo:\n"
+                "<code>email*password</code>\n\n"
+                "Example:\n"
+                "<code>user@gmail.com*password123</code>"
+            )
         )
         ap = e_message.text.strip()
         if "*" in ap:
             e, p = ap.split("*")
         else:
             await m.reply_text(
-                "❌ <b>Invalid Input!</b>\n\n"
-                "Please send details in the correct format."
+                ux.card("🎯 ADDA 247", ux.fail("Galat input, sahi format me details bhejo"))
             )
             return
         url = "https://userapi.adda247.com/login?src=aweb"
@@ -49,7 +51,7 @@ async def adda_command_handler(app, m):
         response = requests.post(url, json=data, headers=headers).json()
         jwt = response.get("jwtToken")
         if not jwt:
-            await m.reply_text("Login failed. Please check your credentials.")
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Login fail, credentials check karo")))
             return
 
         headers["X-Jwt-Token"] = jwt
@@ -64,7 +66,7 @@ async def adda_command_handler(app, m):
             if not package_id or not package_title:
                 continue  # Skip if package ID or title is missing
 
-            await m.reply_text(f"Processing package {package_id} ☆ {package_title}")
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.working(f"Batch: {package_title}")))
             start = time.time()
             file_name = f"{package_id}_{package_title}.txt"
             with open(file_name, "w") as file:
@@ -114,15 +116,15 @@ async def adda_command_handler(app, m):
                 end = time.time()
                 elapsed_time = end-start
                 mention = f'<a href="tg://user?id={m.from_user.id}">{m.from_user.first_name}</a>'
-                caption = (
-                    f"🎓 <b>COURSE EXTRACTED</b> 🎓\n\n"
-                    f"📱 <b>APP:</b> ADDA 247\n"
-                    f"📚 <b>BATCH:</b> {package_title}\n"
-                    f"📅 <b>DATE:</b> {time_new} IST\n\n"
-                    f"⌛ <b>TIME TAKEN:</b> {elapsed_time:.1f}s\n"
-                    f"🔗 <b>JOIN US:</b> {join}\n\n"
-                    f"🚀 <b>Extracted by</b>: {mention}\n\n"
-                    f"<code>╾───• {BOT_TEXT} •───╼</code>"
+                caption = ux.card(
+                    "🎯 ADDA 247 EXTRACTED",
+                    f"📱 App: ADDA 247\n"
+                    f"📚 Batch: {package_title}\n"
+                    f"📅 Date: {time_new} IST\n"
+                    f"⌛ Time: {elapsed_time:.1f}s\n"
+                    f"🔗 Join: {join}\n\n"
+                    f"🚀 Extracted by: {mention}\n"
+                    f"{BOT_TEXT}"
                 )
                 await m.reply_document(file_name, caption=caption)
                 await app.send_document(PREMIUM_LOGS, file_name, caption=caption)
@@ -130,6 +132,6 @@ async def adda_command_handler(app, m):
             os.remove(file_name)
 
     except requests.exceptions.RequestException as req_err:
-        await m.reply_text(f"Request Error: {str(req_err)}")
+        await m.reply_text(ux.card("🎯 ADDA 247", ux.fail(f"Request error: {str(req_err)}")))
     except Exception as err:
-        await m.reply_text(f"An error occurred: {str(err)}")
+        await m.reply_text(ux.card("🎯 ADDA 247", ux.fail(f"Error: {str(err)}")))
