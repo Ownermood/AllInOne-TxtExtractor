@@ -347,10 +347,6 @@ async def fetch_batches(app, message, org_name):
                 selected_course_id = course_list[selected_idx - 1][1]
                 selected_course_name = course_list[selected_idx - 1][2]
                 
-                await app.send_message(
-                    message.chat.id,
-                    ux.card("🎯 CLASSPLUS", ux.working(f"Batch: <code>{selected_course_name}</code>"))
-                )
                 await extract_batch(app, message, org_name, selected_course_id)
             else:
                 await app.send_message(
@@ -382,6 +378,10 @@ async def extract_batch(app, message, org_name, batch_id):
             'api-version': '29',
             'device-id': '39F093FF35F201D9'
         }
+
+        progress = await message.reply_text(
+            ux.card("🎯 CLASSPLUS", ux.working(f"Batch: <code>{batch_name}</code> — content nikal raha hoon…"))
+        )
 
 # inside your extract_batch function, only replacing process_course_contents
 
@@ -471,6 +471,13 @@ async def extract_batch(app, message, org_name, batch_id):
             f"🚀 Extracted by: @{(await app.get_me()).username}\n"
             f"{BOT_TEXT}"
         )
+
+        try:
+            await progress.edit_text(
+                ux.card("🎯 CLASSPLUS", ux.ok(f"Ho gaya · {total_links} links") + "\n📤 File bhej raha hoon…")
+            )
+        except Exception:
+            pass
 
         await app.send_document(message.chat.id, file_path, caption=caption)
         await app.send_document(PREMIUM_LOGS, file_path, caption=caption)
