@@ -38,7 +38,7 @@ async def kdlive(app, m):
     except Exception as e:
         logger.error(f"Error in kdlive: {e}")
         await m.reply_text(
-            ux.card("🎯 KD CAMPUS", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
+            ux.card("🎯 KD CAMPUS", ux.fail(f"Error: <code>{str(e)}</code>") + "\nTry again")
         )
 
 async def extract(app, m, appname):
@@ -49,7 +49,7 @@ async def extract(app, m, appname):
         editable = await m.reply_text(
             ux.card(
                 "🎯 KD CAMPUS",
-                "Login details in me se kisi ek format me bhejo:\n"
+                "Send login details in one of these formats:\n"
                 "1️⃣ ID*Password: <code>ID*Password</code>\n"
                 "2️⃣ Token: <code>your_token</code>\n\n"
                 "Example:\n"
@@ -63,7 +63,7 @@ async def extract(app, m, appname):
             id_password = input1.text
             await input1.delete()
         except asyncio.TimeoutError:
-            await editable.edit_text(ux.card("🎯 KD CAMPUS", ux.fail("Timeout: koi response nahi aaya, dobara try karo")))
+            await editable.edit_text(ux.card("🎯 KD CAMPUS", ux.fail("Timeout: no response received — try again")))
             return
             
         # Process login
@@ -95,7 +95,7 @@ async def extract(app, m, appname):
                     
                     if 'data' not in resp:
                         await editable.edit_text(
-                            ux.card("🎯 KD CAMPUS", ux.fail("Login fail, credentials check karke dobara try karo"))
+                            ux.card("🎯 KD CAMPUS", ux.fail("Login failed — check your credentials and try again"))
                         )
                         return
 
@@ -112,13 +112,13 @@ async def extract(app, m, appname):
                         )).json()
                         if not validate_resp:
                             await editable.edit_text(
-                                ux.card("🎯 KD CAMPUS", ux.fail("Galat token, check karke dobara try karo"))
+                                ux.card("🎯 KD CAMPUS", ux.fail("Invalid token — check it and try again"))
                             )
                             return
                         userid = "0"  # Using default user ID since token is valid
                     except Exception as e:
                         await editable.edit_text(
-                            ux.card("🎯 KD CAMPUS", ux.fail("Galat token, check karke dobara try karo"))
+                            ux.card("🎯 KD CAMPUS", ux.fail("Invalid token — check it and try again"))
                         )
                         return
 
@@ -128,7 +128,7 @@ async def extract(app, m, appname):
                 )).json()
                 
                 if not resp:
-                    await editable.edit_text(ux.card("🎯 KD CAMPUS", ux.fail("Account me koi course nahi mila")))
+                    await editable.edit_text(ux.card("🎯 KD CAMPUS", ux.fail("No course found in this account")))
                     return
                     
                 # Format batch information
@@ -171,9 +171,9 @@ async def extract(app, m, appname):
                     m.chat.id,
                     ux.card(
                         "🎯 KD CAMPUS",
-                        "👉 Download ke liye Batch ID bhejo\n\n"
+                        "👉 Send the Batch ID to download\n\n"
                         f"Sabhi batches ke liye: <code>{','.join(batch_ids)}</code>\n"
-                        "Multiple IDs comma se alag karke bhejo"
+                        "Send multiple IDs separated by commas"
                     )
                 )
                 
@@ -188,7 +188,7 @@ async def extract(app, m, appname):
                         continue
                         
                     progress_msg = await m.reply_text(
-                        ux.card("🎯 KD CAMPUS", ux.working(f"Batch start kar rahe hain: <code>{batch_id}</code>"))
+                        ux.card("🎯 KD CAMPUS", ux.working(f"Starting batch: <code>{batch_id}</code>"))
                     )
                     
                     try:
@@ -196,7 +196,7 @@ async def extract(app, m, appname):
                         batch_info = next((b for b in batch_data if b['batch_id'] == bid), None)
                         
                         if not batch_info:
-                            await progress_msg.edit_text(ux.card("🎯 KD CAMPUS", ux.fail(f"Galat batch ID: {batch_id}")))
+                            await progress_msg.edit_text(ux.card("🎯 KD CAMPUS", ux.fail(f"Invalid Batch ID: {batch_id}")))
                             continue
                             
                         # Initialize content storage
@@ -251,14 +251,14 @@ async def extract(app, m, appname):
                             )
                             
                         if not all_urls:
-                            await progress_msg.edit_text(ux.card("🎯 KD CAMPUS", ux.fail("Is batch me koi content nahi mila")))
+                            await progress_msg.edit_text(ux.card("🎯 KD CAMPUS", ux.fail("No content found in this batch")))
                             continue
                             
                         # Create files
                         batch_name = batch_info['name']
                         timestamp = int(time.time())
-                        txt_filename = f"KD_{batch_name}_{timestamp}.txt"
-                        zip_filename = f"KD_{batch_name}_{timestamp}_topics.zip"
+                        txt_filename = ux.fname("KD Campus", batch_name)
+                        zip_filename = ux.fname("KD Campus", f"{batch_name} Topics", "zip")
                         
                         # Save simple URL list
                         with open(txt_filename, 'w', encoding='utf-8') as f:
@@ -324,13 +324,13 @@ async def extract(app, m, appname):
                                 ux.card(
                                     f"🎯 {appname.upper()}",
                                     ux.ok("Extraction complete") +
-                                    f"\n📂 Subjects: {total_subjects}\n🔗 Links: {len(all_urls)}\n📤 Files bhej diye"
+                                    f"\n📂 Subjects: {total_subjects}\n🔗 Links: {len(all_urls)}\n📤 Files sent"
                                 )
                             )
                             
                         except Exception as e:
                             logger.error(f"Error sending files: {e}")
-                            await progress_msg.edit_text(ux.card("🎯 KD CAMPUS", ux.fail(f"File bhejne me error: {str(e)}")))
+                            await progress_msg.edit_text(ux.card("🎯 KD CAMPUS", ux.fail(f"Error sending file: {str(e)}")))
                             
                         finally:
                             # Cleanup
@@ -344,18 +344,18 @@ async def extract(app, m, appname):
                     except Exception as e:
                         logger.error(f"Error processing batch {batch_id}: {e}")
                         await progress_msg.edit_text(
-                            ux.card("🎯 KD CAMPUS", ux.fail(f"Extraction error: <code>{str(e)}</code>") + "\nDobara try karo")
+                            ux.card("🎯 KD CAMPUS", ux.fail(f"Extraction error: <code>{str(e)}</code>") + "\nTry again")
                         )
                         
             except Exception as e:
                 logger.error(f"Error in login process: {e}")
                 await editable.edit_text(
-                    ux.card("🎯 KD CAMPUS", ux.fail(f"Login fail: <code>{str(e)}</code>") + "\nCredentials check karke dobara try karo")
+                    ux.card("🎯 KD CAMPUS", ux.fail(f"Login fail: <code>{str(e)}</code>") + "\nCheck your credentials and try again")
                 )
                 
     except Exception as e:
         logger.error(f"Error in extract: {e}")
         await m.reply_text(
-            ux.card("🎯 KD CAMPUS", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
+            ux.card("🎯 KD CAMPUS", ux.fail(f"Error: <code>{str(e)}</code>") + "\nTry again")
         )
         

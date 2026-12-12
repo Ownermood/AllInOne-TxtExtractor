@@ -82,7 +82,7 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
             # Update progress message
             progress_msg = ux.card(
                 "🚀 CAREERWILL",
-                ux.working(f"Extract ho raha: {current_topic}/{total_topics}") + "\n"
+                ux.working(f"Extracting: {current_topic}/{total_topics}") + "\n"
                 f"📘 Topic: <code>{current_topic_name}</code>\n"
                 f"🔗 Links: {total_videos + total_notes}\n"
                 f"⏱ Time: {elapsed_str} · ETA: {eta_str}",
@@ -126,10 +126,10 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
                             total_notes += 1
 
         except Exception as e:
-            error_msg = ux.card("🚀 CAREERWILL", ux.fail(f"Extraction me gadbad\nReason: <code>{str(e)}</code>"))
+            error_msg = ux.card("🚀 CAREERWILL", ux.fail(f"Extraction error\nReason: <code>{str(e)}</code>"))
             await message.reply(error_msg)
 
-    file_name = f"{name.replace('/', '')}.txt"
+    file_name = ux.fname("Careerwill", name)
     with open(file_name, 'w', encoding='utf-8') as f:
         f.write(result_text)
 
@@ -174,7 +174,7 @@ async def career_will(app: Client, message: Message):
     try:
         welcome_msg = ux.card(
             "🚀 CAREERWILL LOGIN",
-            "ID aur Password is format me bhejo: <code>ID*Password</code>\n\n"
+            "Send ID and Password in this format: <code>ID*Password</code>\n\n"
             "<b>Example</b>\n"
             "• ID*Pass: <code>6969696969*password123</code>\n"
             "• Token: <code>eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...</code>",
@@ -208,7 +208,7 @@ async def career_will(app: Client, message: Message):
             token = response.json()["data"]["token"]
             success_msg = ux.card(
                 "🚀 CAREERWILL LOGIN",
-                ux.ok("Login ho gaya — session save ho gaya"),
+                ux.ok("Logged in — session saved"),
             )
             await message.reply_text(success_msg)
         else:
@@ -237,7 +237,7 @@ async def career_will(app: Client, message: Message):
 
         input2 = await app.ask(
             message.chat.id,
-            ux.card("🚀 CAREERWILL — BATCHES", batch_lines + "\n" + ux.info("Download ke liye Batch ID bhejo")),
+            ux.card("🚀 CAREERWILL — BATCHES", batch_lines + "\n" + ux.info("Send the Batch ID to download")),
         )
         raw_text2 = input2.text.strip()
 
@@ -256,17 +256,17 @@ async def career_will(app: Client, message: Message):
         input3 = await app.ask(message.chat.id, ux.card(
             "🚀 CAREERWILL — TOPICS",
             topic_lines + "\n"
-            "Download ke liye topic IDs bhejo.\n"
+            "Send topic IDs to download.\n"
             "Format: <code>1&2&3</code>\n"
             f"Saare topics: <code>{id_list}</code>",
         ))
         raw_text3 = input3.text.strip()
 
-        prog = await message.reply(ux.card("🚀 CAREERWILL", ux.working("Content extract kar raha hoon…")))
+        prog = await message.reply(ux.card("🚀 CAREERWILL", ux.working("Extracting content…")))
         threading.Thread(target=lambda: asyncio.run(careerdl(app, message, headers, raw_text2, token, raw_text3, prog, batch_name))).start()
 
     except Exception as e:
-        error_msg = ux.card("🚀 CAREERWILL", ux.fail(f"Kuch gadbad ho gayi\nReason: <code>{str(e)}</code>"))
+        error_msg = ux.card("🚀 CAREERWILL", ux.fail(f"Something went wrong\nReason: <code>{str(e)}</code>"))
         await message.reply(error_msg)
 
 

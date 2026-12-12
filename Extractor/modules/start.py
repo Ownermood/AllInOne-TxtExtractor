@@ -663,7 +663,7 @@ async def _appx_one_flow(client: Client, msg):
         text=(
             "🔮 **APPX EXTRACTOR**\n"
             "━━━━━━━━━━━━━━━━━━\n"
-            "Send **anything** — main khud samajh lunga:\n\n"
+            "Send **anything** — I'll figure it out:\n\n"
             "• 🌐 Website — `https://12minutestoclat.com/`\n"
             "• 🔗 API host — `yesofficerapi.classx.co.in`\n"
             "• 🔤 App name — `12 minutes to clat`\n\n"
@@ -673,7 +673,7 @@ async def _appx_one_flow(client: Client, msg):
     raw = (ask.text or "").strip() if ask else ""
     status, api, name, cands = resolve_appx(raw)
     if status == "ok":
-        await msg.reply_text(f"✅ **App found:** {name}\n`{api}`")
+        await msg.reply_text(f"✅ **App found:** {name}")
         from Extractor.modules.appex_v3 import appex_v3_txt
         await appex_v3_txt(client, msg, api, name)
     elif status == "many":
@@ -687,18 +687,18 @@ async def _appx_one_flow(client: Client, msg):
             rows.append(row)
         rows.append([InlineKeyboardButton("📓 Full A–Z List", callback_data="appxlist")])
         await msg.reply_text(
-            f"🔎 **{len(cands)} apps match** — kaunsa chahiye?",
+            f"🔎 **{len(cands)} apps match** — which one?",
             reply_markup=InlineKeyboardMarkup(rows),
         )
     else:
         await msg.reply_text(
-            "❌ **AppX app nahi mila.**\n"
+            "❌ **AppX app not found.**\n"
             "━━━━━━━━━━━━━━━━━━\n"
-            "Ye bhejo:\n"
-            "• App ki website — `https://yoursite.com/`\n"
-            "• Ya API host — `nameapi.classx.co.in`\n"
-            "• Ya app ka naam\n\n"
-            "Ya 📓 list me se app chuno.",
+            "Send one of these:\n"
+            "• App website — `https://yoursite.com/`\n"
+            "• Or API host — `nameapi.classx.co.in`\n"
+            "• Or the app name\n\n"
+            "Or pick an app from the 📓 list.",
             reply_markup=InlineKeyboardMarkup(
                 [[InlineKeyboardButton("📓 AppX A–Z List", callback_data="appxlist")]]
             ),

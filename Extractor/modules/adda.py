@@ -25,7 +25,7 @@ async def adda_command_handler(app, m):
         e_message = await app.ask(m.chat.id,
             ux.card(
                 "🎯 ADDA 247",
-                "ADDA 247 ki ID & Password is format me bhejo:\n"
+                "Send your ADDA 247 ID & Password in this format:\n"
                 "<code>email*password</code>\n\n"
                 "Example:\n"
                 "<code>user@gmail.com*password123</code>"
@@ -36,7 +36,7 @@ async def adda_command_handler(app, m):
             e, p = ap.split("*")
         else:
             await m.reply_text(
-                ux.card("🎯 ADDA 247", ux.fail("Galat input, sahi format me details bhejo"))
+                ux.card("🎯 ADDA 247", ux.fail("Invalid input — send details in the correct format"))
             )
             return
         url = "https://userapi.adda247.com/login?src=aweb"
@@ -51,7 +51,7 @@ async def adda_command_handler(app, m):
         response = requests.post(url, json=data, headers=headers).json()
         jwt = response.get("jwtToken")
         if not jwt:
-            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Login fail, credentials check karo")))
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Login failed — check your credentials")))
             return
 
         headers["X-Jwt-Token"] = jwt
@@ -61,7 +61,7 @@ async def adda_command_handler(app, m):
         ).json().get("data", [])
 
         if not packages:
-            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Koi purchased batch nahi mila")))
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("No purchased batch found")))
             return
 
         # Numbered text batch list (name + ID). User sends number, ID, or 'all'.
@@ -78,14 +78,14 @@ async def adda_command_handler(app, m):
             pkg_order.append((pid, ptitle))
 
         if not pkg_order:
-            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Koi valid batch nahi mila")))
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("No valid batch found")))
             return
 
         pick_msg = await app.ask(
             m.chat.id,
             ux.card(
                 "🎯 ADDA 247 — BATCHES",
-                pkg_lines + "\n" + ux.info(f"Number (1-{len(pkg_order)}), Package ID, ya <code>all</code> bhejo"),
+                pkg_lines + "\n" + ux.info(f"Send a number (1-{len(pkg_order)}), a Package ID, or <code>all</code>"),
             ),
         )
         pick = (pick_msg.text or "").strip()
@@ -97,17 +97,17 @@ async def adda_command_handler(app, m):
         elif pick in pkg_map:
             selected = [(pick, pkg_map[pick])]
         else:
-            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Galat number/ID — dobara /adda bhejo")))
+            await m.reply_text(ux.card("🎯 ADDA 247", ux.fail("Invalid number/ID — send /adda again")))
             return
 
-        status = await m.reply_text(ux.card("🎯 ADDA 247", ux.working("Batch details la raha hoon…")))
+        status = await m.reply_text(ux.card("🎯 ADDA 247", ux.working("Fetching batch details…")))
         last_edit = 0.0
         total_pkg = len(selected)
 
         for p_idx, (package_id, package_title) in enumerate(selected, start=1):
             start = time.time()
             link_count = 0
-            file_name = f"{package_id}_{package_title}.txt"
+            file_name = ux.fname("Adda 247", package_title)
             with open(file_name, "w") as file:
                 child_packages = requests.get(
                     f"https://store.adda247.com/api/v3/ppc/package/child?packageId={package_id}&category=ONLINE_LIVE_CLASSES&isComingSoon=false&pageNumber=0&pageSize=10&src=aweb",
@@ -187,7 +187,7 @@ async def adda_command_handler(app, m):
 
         try:
             await status.edit_text(
-                ux.card("🎯 ADDA 247", ux.ok(f"Ho gaya · {total_pkg} batch") + "\n📤 File bhej diya")
+                ux.card("🎯 ADDA 247", ux.ok(f"Done · {total_pkg} batch") + "\n📤 File sent")
             )
         except Exception:
             pass

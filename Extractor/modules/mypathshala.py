@@ -23,7 +23,7 @@ async def my_pathshala_login(app, message):
         editable = await message.reply_text(
             ux.card(
                 "🎯 MY PATHSHALA",
-                "Login details in format me bhejo:\n"
+                "Send login details in this format:\n"
                 "1️⃣ ID*Password: <code>ID*Password</code>\n"
                 "2️⃣ Token: <code>your_token</code>\n\n"
                 "Example:\n"
@@ -34,9 +34,9 @@ async def my_pathshala_login(app, message):
 
         # Get login details
         try:
-            input1 = await app.ask(message.chat.id, ux.card("🎯 MY PATHSHALA", "👉 Apne credentials bhejo"), timeout=300)
+            input1 = await app.ask(message.chat.id, ux.card("🎯 MY PATHSHALA", "👉 Send your credentials"), timeout=300)
         except asyncio.TimeoutError:
-            await editable.edit_text(ux.card("🎯 MY PATHSHALA", ux.fail("Time out — kuch nahi aaya, /mypathshala dobara bhejo")))
+            await editable.edit_text(ux.card("🎯 MY PATHSHALA", ux.fail("Timed out — nothing received. Send /mypathshala again")))
             return
         raw_text = input1.text.strip()
         await input1.delete()
@@ -73,7 +73,7 @@ async def my_pathshala_login(app, message):
                         L_data = json.loads(response_text)
                         if 'access_token' not in L_data:
                             await editable.edit_text(
-                                ux.card("🎯 MY PATHSHALA", ux.fail("Login fail, credentials check karke dobara try karo"))
+                                ux.card("🎯 MY PATHSHALA", ux.fail("Login failed — check your credentials and try again"))
                             )
                             return
                         token = L_data['access_token']
@@ -100,7 +100,7 @@ async def my_pathshala_login(app, message):
                 async with session.get(mybatch_url, headers=headers_b) as response:
                     if response.status != 200:
                         await editable.edit_text(
-                            ux.card("🎯 MY PATHSHALA", ux.fail("Courses fetch nahi hue, login details check karo"))
+                            ux.card("🎯 MY PATHSHALA", ux.fail("Couldn't fetch courses — check your login details"))
                         )
                         return
 
@@ -109,7 +109,7 @@ async def my_pathshala_login(app, message):
                     
                     if not data:
                         await editable.edit_text(
-                            ux.card("🎯 MY PATHSHALA", ux.fail("Koi batch nahi mila"))
+                            ux.card("🎯 MY PATHSHALA", ux.fail("No batch found"))
                         )
                         return
 
@@ -152,7 +152,7 @@ async def my_pathshala_login(app, message):
                                 all_urls.append(f"{title}:{link}")
 
                             if not all_urls:
-                                await progress_msg.edit_text(ux.card("🎯 MY PATHSHALA", ux.fail("Is batch me koi content nahi mila")))
+                                await progress_msg.edit_text(ux.card("🎯 MY PATHSHALA", ux.fail("No content found in this batch")))
                                 continue
 
                             # Count content types
@@ -161,7 +161,7 @@ async def my_pathshala_login(app, message):
                             doc_count = sum(1 for url in all_urls if any(ext in url.lower() for ext in ['.doc', '.docx', '.ppt', '.pptx']))
 
                             # Create file
-                            file_name = f"MyPathshala_{cname}_{int(start_time.timestamp())}.txt"
+                            file_name = ux.fname("My Pathshala", cname)
                             with open(file_name, 'w', encoding='utf-8') as f:
                                 f.write('\n'.join(all_urls))
 
@@ -198,7 +198,7 @@ async def my_pathshala_login(app, message):
                                 pass
 
                             await progress_msg.edit_text(
-                                ux.card("🎯 MY PATHSHALA", ux.ok("Extraction complete") + f"\n📚 {cname}\n📤 File bhej diya")
+                                ux.card("🎯 MY PATHSHALA", ux.ok("Extraction complete") + f"\n📚 {cname}\n📤 File sent")
                             )
 
                         except Exception as e:
@@ -215,6 +215,6 @@ async def my_pathshala_login(app, message):
     except Exception as e:
         logger.error(f"Error in my_pathshala_login: {e}")
         await message.reply_text(
-            ux.card("🎯 MY PATHSHALA", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
+            ux.card("🎯 MY PATHSHALA", ux.fail(f"Error: <code>{str(e)}</code>") + "\nTry again")
         )
   

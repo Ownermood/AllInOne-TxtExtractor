@@ -191,7 +191,7 @@ async def appex_v4_txt(app, message):
         name = raw.split('.')[0].replace("api", "") or "AppX"
         await appex_v5_txt(app, message, raw, name)
     else:
-        await app.send_message(message.chat.id, "❌ AppX app nahi mila. Website, API host, ya app ka naam bhejo — ya /getapi se list me dhoondo.")
+        await app.send_message(message.chat.id, "❌ AppX app not found. Send a website, API host, or app name — or search the list with /getapi.")
         
 async def appex_v5_txt(app, message, api, name):
    

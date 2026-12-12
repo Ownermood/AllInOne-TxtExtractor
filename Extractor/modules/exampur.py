@@ -24,7 +24,7 @@ async def exampur_txt(app, message):
         editable = await message.reply_text(
             ux.card(
                 "🎯 EXAMPUR",
-                "Login details in format me bhejo:\n"
+                "Send login details in this format:\n"
                 "1️⃣ ID*Password: <code>ID*Password</code>\n"
                 "2️⃣ Token: <code>your_token</code>\n\n"
                 "Example:\n"
@@ -37,7 +37,7 @@ async def exampur_txt(app, message):
         input1 = await app.ask(message.chat.id, 
             ux.card(
                 "🎯 EXAMPUR",
-                "Login details in format me bhejo:\n"
+                "Send login details in this format:\n"
                 "1️⃣ ID*Password: <code>ID*Password</code>\n"
                 "2️⃣ Token: <code>your_token</code>\n\n"
                 "Example:\n"
@@ -85,7 +85,7 @@ async def exampur_txt(app, message):
                 output = json.loads(res)
                 if 'data' not in output or 'authToken' not in output['data']:
                     await editable.edit_text(
-                        ux.card("🎯 EXAMPUR", ux.fail("Login fail, credentials check karke dobara try karo"))
+                        ux.card("🎯 EXAMPUR", ux.fail("Login failed — check your credentials and try again"))
                     )
                     return
                 token = output["data"]["authToken"]
@@ -97,7 +97,7 @@ async def exampur_txt(app, message):
                 }
         except Exception as e:
             await editable.edit_text(
-                ux.card("🎯 EXAMPUR", ux.fail(f"Login fail: <code>{str(e)}</code>") + "\nCredentials check karke dobara try karo")
+                ux.card("🎯 EXAMPUR", ux.fail(f"Login fail: <code>{str(e)}</code>") + "\nCheck your credentials and try again")
             )
             return
 
@@ -106,14 +106,14 @@ async def exampur_txt(app, message):
             res1 = requests.get("https://auth.exampurcache.xyz/mycourses", headers=hdr1)
             if res1.status_code != 200:
                 await editable.edit_text(
-                    ux.card("🎯 EXAMPUR", ux.fail("Courses fetch nahi hue, login details check karo"))
+                    ux.card("🎯 EXAMPUR", ux.fail("Couldn't fetch courses — check your login details"))
                 )
                 return
 
             b_data = res1.json()['data']
             if not b_data:
                 await editable.edit_text(
-                    ux.card("🎯 EXAMPUR", ux.fail("Koi batch nahi mila"))
+                    ux.card("🎯 EXAMPUR", ux.fail("No batch found"))
                 )
                 return
 
@@ -135,7 +135,7 @@ async def exampur_txt(app, message):
             # Ask for batch selection
             input2 = await app.ask(
                 message.chat.id,
-                ux.card("🎯 EXAMPUR", "👉 Download ke liye Batch ID bhejo")
+                ux.card("🎯 EXAMPUR", "👉 Send the Batch ID to download")
             )
             batch_id = input2.text.strip()
             await input2.delete()
@@ -150,7 +150,7 @@ async def exampur_txt(app, message):
             output0 = json.loads(html)
             
             if 'data' not in output0:
-                await progress_msg.edit_text(ux.card("🎯 EXAMPUR", ux.fail("Galat batch ID ya batch nahi mila")))
+                await progress_msg.edit_text(ux.card("🎯 EXAMPUR", ux.fail("Invalid Batch ID or batch not found")))
                 return
 
             subjID = output0["data"]
@@ -165,9 +165,9 @@ async def exampur_txt(app, message):
                 message.chat.id,
                 ux.card(
                     "🎯 EXAMPUR",
-                    "👉 Download ke liye Topics select karo\n\n"
+                    "👉 Select topics to download\n\n"
                     f"Sabhi topics ke liye: <code>{topic_ids_str}</code>\n"
-                    "Multiple IDs '&' se alag karke bhejo (jaise 1&2&3)"
+                    "Send multiple IDs separated by '&' (e.g. 1&2&3)"
                 )
             )
             selected_topics = input4.text.strip()
@@ -179,7 +179,7 @@ async def exampur_txt(app, message):
             total_topics = len(selected_topics.split('&'))
         except Exception as e:
             await message.reply_text(
-                ux.card("🎯 EXAMPUR", ux.fail(f"Batch process error: <code>{str(e)}</code>") + "\nBatch ID check karke dobara try karo")
+                ux.card("🎯 EXAMPUR", ux.fail(f"Batch process error: <code>{str(e)}</code>") + "\nCheck the Batch ID and try again")
             )
             return
 
@@ -219,7 +219,7 @@ async def exampur_txt(app, message):
                 processed += 1
 
             if not all_urls:
-                await progress_msg.edit_text(ux.card("🎯 EXAMPUR", ux.fail("Selected topics me koi content nahi mila")))
+                await progress_msg.edit_text(ux.card("🎯 EXAMPUR", ux.fail("No content found in the selected topics")))
                 return
 
             # Save and send file
@@ -234,7 +234,7 @@ async def exampur_txt(app, message):
             drm_count = sum(1 for url in all_urls if '.mpd' in url.lower())
 
             # Create and save file
-            file_name = f"Exampur_{batch_id}_{int(start_time.timestamp())}.txt"
+            file_name = ux.fname("Exampur", batch_id)
             with open(file_name, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(all_urls))
 
@@ -269,18 +269,18 @@ async def exampur_txt(app, message):
             await progress_msg.edit_text(
                 ux.card(
                     "🎯 EXAMPUR",
-                    ux.ok("Extraction complete") + f"\n📚 Topics: {total_topics}\n📤 File bhej diya"
+                    ux.ok("Extraction complete") + f"\n📚 Topics: {total_topics}\n📤 File sent"
                 )
             )
         except Exception as e:
             await message.reply_text(
-                ux.card("🎯 EXAMPUR", ux.fail(f"Topics process error: <code>{str(e)}</code>") + "\nDobara try karo")
+                ux.card("🎯 EXAMPUR", ux.fail(f"Topics process error: <code>{str(e)}</code>") + "\nTry again")
             )
             return
     except Exception as e:
         logger.error(f"Error in exampur_txt: {e}")
         await message.reply_text(
-            ux.card("🎯 EXAMPUR", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
+            ux.card("🎯 EXAMPUR", ux.fail(f"Error: <code>{str(e)}</code>") + "\nTry again")
         )
 
 

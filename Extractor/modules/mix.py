@@ -163,18 +163,38 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
             progress_msg = panel
 
         async with aiohttp.ClientSession() as session:
-            # Fetch root folder contents
-            async with session.get(
-                f"{api_base}/get/folder_contentsv2?course_id={raw_text2}&parent_id=-1",
-                headers=hdr1
-            ) as res2:
-                j2 = await res2.json()
+            # Fetch root folder contents (429/5xx backoff; never leak raw errors/URLs)
+            j2 = None
+            _ferr = None
+            for _att in range(1, 6):
+                try:
+                    async with session.get(
+                        f"{api_base}/get/folder_contentsv2?course_id={raw_text2}&parent_id=-1",
+                        headers=hdr1
+                    ) as res2:
+                        _st = res2.status
+                        if _st == 429 or _st >= 500:
+                            _ra = (res2.headers.get("Retry-After", "") or "").strip()
+                            _w = max(1, min(int(_ra), 90)) if _ra.isdigit() else min(5 * _att, 60)
+                            _ferr = "busy"
+                            await asyncio.sleep(_w)
+                            continue
+                        if _st != 200:
+                            _ferr = "error"
+                            break
+                        j2 = await res2.json()
+                        _ferr = None
+                        break
+                except Exception:
+                    _ferr = "busy"
+                    await asyncio.sleep(min(3 * _att, 30))
 
-            if not j2.get("data"):
-                await progress_msg.edit_text(
-                    ux.card("🎯 EXTRACTOR", ux.fail("Koi content nahi mila — v3 pe switch karke dobara try karo"))
-                )
-                return
+            if j2 is None or not j2.get("data"):
+                if own_panel:
+                    await progress_msg.edit_text(ux.card("🎯 EXTRACTOR", ux.fail(
+                        "Couldn't read this batch right now — the app server is busy. Please try again shortly."
+                        if _ferr else "No content found in this batch")))
+                return False
 
             # Process all content
             all_outputs = []
@@ -206,16 +226,17 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                         all_outputs.extend(res)
 
             if not all_outputs:
-                await progress_msg.edit_text(ux.card("🎯 EXTRACTOR", ux.fail("Is batch me koi content nahi mila")))
-                return
+                if own_panel:
+                    await progress_msg.edit_text(ux.card("🎯 EXTRACTOR", ux.fail("No content found in this batch")))
+                return False
 
             # Count content types
             video_count = sum(1 for url in all_outputs if any(ext in url.lower() for ext in ['.mp4', '.m3u8', '.mpd']))
             pdf_count = sum(1 for url in all_outputs if '.pdf' in url.lower())
             encrypted_count = sum(1 for url in all_outputs if '*' in url)
 
-            # Save content to file
-            file_name = f"{app_name}_{sanitized_course_name}_{int(datetime.now().timestamp())}.txt"
+            # Save content to file (human-readable name, no account id)
+            file_name = ux.fname(app_name, sanitized_course_name)
             with open(file_name, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(all_outputs))
 
@@ -264,13 +285,16 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                 await progress_msg.edit_text(
                     ux.card(
                         "🎯 EXTRACTOR",
-                        ux.ok("Extraction complete") + f"\n📚 Processed: {total_items} items\n📤 File bhej diya"
+                        ux.ok("Extraction complete") + f"\n📚 Processed: {total_items} items\n📤 File sent"
                     )
                 )
+            return True
 
     except Exception as e:
         logger.error(f"Error in v2_new: {e}")
-        await message.reply_text(
-            ux.card("🎯 EXTRACTOR", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
-        )
+        if own_panel:
+            await message.reply_text(
+                ux.card("🎯 EXTRACTOR", ux.fail("Couldn't read this batch right now — please try again shortly."))
+            )
+        return False
                               

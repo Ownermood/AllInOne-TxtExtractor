@@ -53,6 +53,30 @@ def card(title: str, body: str = "") -> str:
     return f"{head}\n{LINE}"
 
 
+import re as _re
+
+_ILLEGAL = _re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def fname(app_name: str, label: str = "", suffix: str = "txt") -> str:
+    """Human-readable output filename: '<App> - <Label>.<suffix>'.
+
+    No account/chat ids and no raw slugs — the name is what a person reads.
+    Illegal filename characters are stripped, whitespace collapsed, and each
+    part length-capped so Telegram and every OS accept it. Every extractor
+    builds its output names with this so files read the same everywhere.
+    """
+    def _clean(s: str, cap: int) -> str:
+        s = _ILLEGAL.sub(" ", str(s or ""))
+        s = _re.sub(r"\s+", " ", s).strip(" .-_")
+        return s[:cap].strip(" .-_")
+    app = _clean(app_name, 60) or "Extract"
+    lbl = _clean(label, 90)
+    base = f"{app} - {lbl}" if lbl else app
+    suffix = (suffix or "txt").lstrip(".")
+    return f"{base}.{suffix}"
+
+
 # Consistent status-line prefixes.
 def working(msg: str) -> str:
     return f"⏳ {msg}"

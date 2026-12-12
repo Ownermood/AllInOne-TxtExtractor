@@ -125,7 +125,7 @@ async def handle_utk_logic(app, m):
     session_manager = SessionManager(app)
     start_time = time.time()
     editable = await m.reply_text(
-        ux.card("🎯 UTKARSH", "ID & Password is format me bhejo: <code>ID*Password</code>")
+        ux.card("🎯 UTKARSH", "Send ID & Password in this format: <code>ID*Password</code>")
     )
     
     input1 = await app.listen(chat_id=m.chat.id)
@@ -147,7 +147,7 @@ async def handle_utk_logic(app, m):
                 continue
             else:
                 print(colored(f"❌ Failed to get token: {e}", "red"))
-                await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Utkarsh servers se connect nahi hua, baad me try karo")))
+                await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Couldn't connect to Utkarsh servers — try again later")))
                 return
     
     headers = {
@@ -183,7 +183,7 @@ async def handle_utk_logic(app, m):
             print(colored(f"❌ Exception during login: {e}", "red"))
             return
     else:
-        await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Galat format, ID aur password is format me bhejo: <code>ID*Password</code>")))
+        await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Wrong format — send ID and password as: <code>ID*Password</code>")))
         return
 
     # Fetch course data with better error handling
@@ -196,7 +196,7 @@ async def handle_utk_logic(app, m):
         bdetail = dataxxx.get("data", [])  
         
         if not bdetail:
-            await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("Account me koi course nahi mila")))
+            await safe_edit_message(editable, ux.card("🎯 UTKARSH", ux.fail("No course found in this account")))
             print(colored("⚠️ No courses found in user account", "yellow"))
             return
             
@@ -229,9 +229,9 @@ async def handle_utk_logic(app, m):
         editable1 = await m.reply_text(
             ux.card(
                 "🎯 UTKARSH",
-                "👉 Download ke liye Batch ID bhejo\n\n"
+                "👉 Send the Batch ID to download\n\n"
                 f"Sabhi batches ke liye: <code>{Batch_ids}</code>\n"
-                "Multiple IDs '&' se alag karke bhejo"
+                "Send multiple IDs separated by '&'"
             )
         )
         
@@ -256,7 +256,7 @@ async def handle_utk_logic(app, m):
             # Get batch name
             bname = next((x['title'] for x in bdetail if str(x['id']) == batch_id), None)
             if not bname:
-                await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch ID <code>{batch_id}</code> nahi mila")))
+                await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch ID <code>{batch_id}</code> not found")))
                 continue
                 
             print(colored(f"\n📦 Processing batch: {bname} (ID: {batch_id})", "cyan"))
@@ -281,7 +281,7 @@ async def handle_utk_logic(app, m):
                 subject = res4_json.get("data", [])
                 
                 if not subject:
-                    await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch <code>{batch_id}</code> me koi subject nahi mila")))
+                    await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"No subject found in batch <code>{batch_id}</code>")))
                     continue
                     
                 subjID = "&".join([id["id"] for id in subject])
@@ -296,7 +296,7 @@ async def handle_utk_logic(app, m):
                     print(colored(f"✅ Successfully extracted {len(all_urls)} URLs from batch {bname}", "green"))
                     await login(app, user_id, m, all_urls, start_time, bname, batch_id, progress_msg, app_name="Utkarsh")
                 else:
-                    await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch <code>{bname}</code> me koi content nahi mila")))
+                    await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"No content found in batch <code>{bname}</code>")))
             except Exception as e:
                 print(colored(f"❌ Error processing batch {batch_id}: {e}", "red"))
                 await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Batch error: {str(e)}")))
@@ -602,9 +602,9 @@ async def process_batch_subjects(app, subject_ids, subject_list, batch_id, heade
 async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress_msg, app_name="Utkarsh", price=None, start_date=None, imageUrl=None):
     try:
         bname = await sanitize_bname(bname)
-        file_path = f"{bname}.txt"
+        file_path = ux.fname(app_name, bname)
         
-        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.working("File bana rahe hain...")))
+        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.working("Building file...")))
         
         async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
             await f.writelines([url + '\n' for url in all_urls])
@@ -647,7 +647,7 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
         )
         
         # Send file with thumbnail
-        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.working("File upload kar rahe hain...")))
+        await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.working("Uploading file...")))
         
         try:
             # Download thumbnail if available
@@ -690,7 +690,7 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
             print(colored(f"⏱️ Process took: {int(minutes):02d}:{int(seconds):02d}", "white"))
             
         except Exception as e:
-            await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"File bhejne me error: {str(e)}")))
+            await safe_edit_message(progress_msg, ux.card("🎯 UTKARSH", ux.fail(f"Error sending file: {str(e)}")))
             print(colored(f"❌ Error sending file: {e}", "red"))
             
     except Exception as e:

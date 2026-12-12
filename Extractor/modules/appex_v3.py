@@ -73,6 +73,37 @@ async def fetch(session, url, headers):
         return {}
 
 
+async def fetch_json(session, url, headers, tries=6):
+    """GET JSON with 429/5xx backoff (honours Retry-After).
+
+    Returns (data, err): data is a dict on success, or None on failure with a
+    short internal `err` tag. Never surfaces the URL or raw exception text —
+    callers show a plain English message instead. This is what the subject /
+    topic walk uses so a transient rate-limit is waited out, not silently
+    turned into an empty result.
+    """
+    last = "no response"
+    for attempt in range(1, tries + 1):
+        try:
+            async with session.get(url, headers=headers) as response:
+                st = response.status
+                if st == 429 or st >= 500:
+                    ra = (response.headers.get("Retry-After", "") or "").strip()
+                    wait = max(1, min(int(ra), 90)) if ra.isdigit() else min(5 * attempt, 60)
+                    last = f"HTTP {st}"
+                    await asyncio.sleep(wait)
+                    continue
+                if st != 200:
+                    return None, f"HTTP {st}"
+                content = await response.text()
+                soup = BeautifulSoup(content, 'html.parser')
+                return json.loads(str(soup)), None
+        except Exception:
+            last = "network error"
+            await asyncio.sleep(min(3 * attempt, 30))
+    return None, last
+
+
 async def handle_course(session, api_base, bi, si, sn, topic, hdr1):
     ti = topic.get("topicid")
     tn = topic.get("topic_name")
@@ -395,8 +426,8 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 _wait = _ra if _ra else min(15 * _att, 90)
                 try:
                     _txt = (
-                        f"⏸ **{app_name}** ne thodi der ke liye roka (HTTP 429).\n"
-                        f"`{_wait}s` me khud dobara try karunga — aapko kuch nahi karna."
+                        f"⏸ **{app_name}** paused us briefly (HTTP 429).\n"
+                        f"I'll retry automatically in `{_wait}s` — nothing for you to do."
                     )
                     if _wait_msg is None:
                         _wait_msg = await message.reply_text(_txt)
@@ -416,8 +447,8 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 auto_logged = True
             elif "429" in (_err or ""):
                 return await message.reply_text(
-                    f"⏳ **{app_name}** abhi kaafi busy hai (HTTP 429). Maine kai baar khud try kiya.\n"
-                    "Aapki login safe hai — 2-3 minute baad `/appxm` dobara bhej dena."
+                    f"⏳ **{app_name}** is very busy right now (HTTP 429). I retried several times.\n"
+                    "Your login is safe — send `/appxm` again in 2-3 minutes."
                 )
             else:
                 _clear_appx_session(message.chat.id, api_base)
@@ -635,15 +666,20 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
         except Exception:
             pass
 
-    # User-facing: one compact card; the full batch list lives in the .txt only.
-    _login_line = (ux.ok("Auto-login ho gaya (saved session)") + "\n") if auto_logged else ""
+    # One combined card (summary + how-to) — the only post-login card.
+    _login_line = (ux.ok("Auto-login done (saved session)") + "\n") if auto_logged else ""
     _list_caption = ux.card(
         f"🎯 {app_name.upper()}",
         _login_line
-        + f"📚 Total {len(valid_ids)} · 💳 Paid {len(paid_ids)} · 🆓 Free {len(free_ids)}"
+        + f"📚 Total {len(valid_ids)} · 💳 Paid {len(paid_ids)} · 🆓 Free {len(free_ids)}\n"
+        + ux.LINE + "\n"
+        + "📥 Send a Course ID to extract:\n"
+        + "• ID: <code>123</code> or <code>123&amp;456</code>\n"
+        + "• Or: <code>paid</code> / <code>free</code> / <code>all</code>\n"
+        + ux.info("/done to finish · /logout to switch account")
     )
     plain_FFF = FFF.replace("**", "").replace("`", "")
-    file_path = f"{app_name}_batches.txt"
+    file_path = ux.fname(app_name, "Batch List")
     with open(file_path, "w", encoding="utf-8") as file:
         file.write(
             f"Appx Login Success for {app_name}\n"
@@ -662,32 +698,25 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
         except OSError:
             pass
 
-    # 4. Continuous Multi-Batch Extraction Loop (extract as many TXTs as needed on ONE login!)
-    first_round = True
+    # 4. Continuous multi-batch loop. The card above (and the summary card after
+    #    each run) already says how, so we just listen for the next Course ID —
+    #    no extra prompt message.
     while True:
-        if first_round:
-            prompt_text = ux.card(
-                f"🎯 {app_name.upper()}",
-                "📥 Course ID bhejo extract karne ke liye:\n"
-                "• ID: `123` ya `123&456`\n"
-                "• Ya: `paid` / `free` / `all`\n"
-                + ux.info("/done khatam · /logout account change")
-            )
-            first_round = False
-        else:
-            prompt_text = ux.info("Aur ID bhejo (`123` / `paid` / `free` / `all`) · /done khatam · /logout account change")
-
-        input2 = await app.ask(message.chat.id, prompt_text)
+        try:
+            input2 = await app.listen(message.chat.id, timeout=900)
+        except asyncio.TimeoutError:
+            await message.reply_text(ux.ok("Session saved. Send /appxm anytime — auto-login, no OTP needed."))
+            return
         choice = (input2.text or "").strip()
         lower_choice = choice.lower()
 
         if lower_choice in ("/done", "done", "/cancel", "cancel", "exit", "stop"):
-            await message.reply_text(ux.ok("Session saved. Agli baar auto-login ho jayega, OTP nahi lagega."))
+            await message.reply_text(ux.ok("Session saved. Next time it's auto-login — no OTP needed."))
             return
 
         if lower_choice in ("/logout", "logout"):
             _clear_appx_session(message.chat.id, api_base)
-            await message.reply_text(ux.ok("Logout ho gaya. Saved session clear kar di."))
+            await message.reply_text(ux.ok("Logged out — saved session cleared."))
             return
 
         if lower_choice == "all":
@@ -711,7 +740,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
 
         total_n = len(batch_ids)
         panel = await message.reply_text(
-            ux.card("🎯 EXTRACTING", f"📦 Total {total_n}\n" + ux.working("Shuru ho raha hai..."))
+            ux.card("🎯 EXTRACTING", f"📦 Total {total_n}\n" + ux.working("Starting…"))
         )
         done_n = 0
         skip_n = 0
@@ -725,17 +754,17 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                     "🎯 EXTRACTING",
                     f"📦 {name}\n"
                     f"⏳ {idx}/{total_n} · ✅ {done_n} · ⏭ {skip_n} · ❌ {fail_n}\n"
-                    + ux.info("/stop se kabhi bhi rok sakte ho")
+                    + ux.info("/stop anytime to cancel")
                 ))
             except Exception:
                 pass
 
         async def _fallback_v2(bid, bmeta, st):
             # Last resort: folder API. Reuse the single live panel (no extra
-            # sticker/placeholder messages) by passing panel=panel.
+            # placeholder messages). Returns True only if it produced content.
             cname = bmeta.get("name", "Course")
             sname = cname.replace(":", "_").replace("/", "_")
-            await v2_new(
+            return await v2_new(
                 app, message, token, userid, hdr1, app_name, bid, api_base,
                 sname, st, bmeta.get("start", ""), bmeta.get("end", ""),
                 bmeta.get("price", ""), None, None, None, panel=panel,
@@ -763,7 +792,6 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             end_d = meta.get("end", "")
             pricing = meta.get("price", "")
             _bname = str(meta.get("name", raw_text2))
-            extracted_list.append((raw_text2, _bname))
             await _panel_update(_idx, _bname)
             start_time = time.time()
 
@@ -781,12 +809,12 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                         _wait = max(1, min(int(_ra), 90)) if _ra.isdigit() else min(15 * _attempt, 90)
                         fetch_err = "HTTP 429 (rate limited)"
                         try:
-                            await panel.edit_text(
-                                f"📚 Total: {total_n} batch(es)\n"
-                                f"⏸ {_idx}/{total_n} → {_bname}\n"
-                                f"Server ne roka (429), {_wait}s me khud aage badhega...\n"
-                                f"✅ Done: {done_n}   ⏭ Skipped: {skip_n}   ❌ Fail: {fail_n}"
-                            )
+                            await panel.edit_text(ux.card(
+                                "🎯 EXTRACTING",
+                                f"⏸ {_idx}/{total_n} · {_bname}\n"
+                                f"Server busy (429) — auto-resuming in {_wait}s\n"
+                                f"✅ {done_n} · ⏭ {skip_n} · ❌ {fail_n}"
+                            ))
                         except Exception:
                             pass
                         await asyncio.sleep(_wait)
@@ -799,8 +827,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                         fetch_err = None
                         break
                     except Exception:
-                        _body = (getattr(_resp, "text", "") or "")[:120].replace("\n", " ").strip()
-                        fetch_err = f"HTTP {_status or '?'}, non-JSON response (server ne JSON nahi bheja): {_body!r}"
+                        fetch_err = f"HTTP {_status or '?'} non-JSON"
                         break
                 except Exception as e:
                     fetch_err = f"request error: {str(e)[:120]}"
@@ -820,32 +847,30 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 elif isinstance(_data, dict):
                     _cname = _data.get("course_name")
             txtn = str(_cname or meta.get("name", raw_text2) or "Course")
-            safe_txtn = txtn.replace(":", "_").replace("/", "_").replace(" ", "_")
-            filename1 = f"{raw_text2}_{safe_txtn}.txt"
+            filename1 = ux.fname(app_name, txtn)
 
-            walk_err = None
+            # Walk with 429/5xx backoff. Tell apart "server wouldn't let us read"
+            # (retry later) from "course genuinely has no subjects" (try folder API).
+            walk_failed = False
             async with aiohttp.ClientSession() as session:
-                with open(filename1, "w", encoding="utf-8") as f:
-                    try:
-                        r1 = await fetch(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
-                        for subject in r1.get("data", []):
+                subs, _serr = await fetch_json(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
+                if subs is None:
+                    walk_failed = True
+                else:
+                    with open(filename1, "w", encoding="utf-8") as f:
+                        for subject in subs.get("data", []):
                             si = subject.get("subjectid")
                             sn = subject.get("subject_name")
-
-                            r2 = await fetch(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
-                            topics = sorted(r2.get("data", []), key=lambda x: (x.get("topicid") or 0))
-
+                            tj, _terr = await fetch_json(session, f"{api_base}/get/alltopicfrmlivecourseclass?courseid={raw_text2}&subjectid={si}&start=-1", hdr1)
+                            topics = sorted((tj or {}).get("data", []), key=lambda x: (x.get("topicid") or 0))
                             tasks = [handle_course(session, api_base, raw_text2, si, sn, t, hdr1) for t in topics]
                             all_data = await asyncio.gather(*tasks)
-
                             for data_lines in all_data:
                                 if data_lines:
                                     f.writelines(data_lines)
-                    except Exception as e:
-                        walk_err = str(e)
-                        print(f"An error occurred while processing the course: {str(e)}")
 
-            _has_content = os.path.exists(filename1) and os.path.getsize(filename1) > 0
+            _has_content = (not walk_failed) and os.path.exists(filename1) and os.path.getsize(filename1) > 0
+            _ok = False
             if _has_content:
                 elapsed_time = time.time() - start_time
                 caption = ux.card(
@@ -859,38 +884,43 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                     await app.send_document(message.chat.id, filename1, caption=caption)
                     await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
                     await _archive_txt(app, filename1, app_name, batch_name=txtn, batch_id=raw_text2)
-                    done_n += 1
+                    _ok = True
                 except Exception as e:
-                    print(f"An error occurred while sending the document: {str(e)}")
-                    try:
-                        await _fallback_v2(raw_text2, meta, start_time)
-                        done_n += 1
-                    except Exception as _e2:
-                        fail_n += 1
-                        await message.reply_text(f"❌ Batch `{raw_text2}` send nahi hua: `{str(_e2)[:150]}`")
+                    print(f"send error: {str(e)}")
+                    _ok = bool(await _fallback_v2(raw_text2, meta, start_time))
                 finally:
                     if os.path.exists(filename1):
                         try:
                             os.remove(filename1)
                         except OSError:
                             pass
-            else:
-                # Walk produced nothing -> last-resort folder API (v2_new).
+            elif walk_failed:
+                # Server rate-limited/failed the walk after retries — the batch is
+                # NOT empty, we just couldn't read it. Say so plainly (no raw error).
                 if os.path.exists(filename1):
-                    try:
-                        os.remove(filename1)
-                    except OSError:
-                        pass
-                try:
-                    await _fallback_v2(raw_text2, meta, start_time)
-                    done_n += 1
-                except Exception as _e2:
-                    fail_n += 1
-                    await message.reply_text(
-                        f"❌ Batch `{raw_text2}` extract nahi hua.\n"
-                        f"• walk: {walk_err or fetch_err or 'no content'}\n"
-                        f"• fallback bhi fail: `{str(_e2)[:150]}`"
-                    )
+                    try: os.remove(filename1)
+                    except OSError: pass
+                await message.reply_text(ux.card(
+                    "🎯 EXTRACTING",
+                    ux.fail(f"Couldn't read '{_bname}' right now — the app server is busy. Please try again shortly.")
+                ))
+            else:
+                # Valid but empty subject tree -> try the folder API once.
+                if os.path.exists(filename1):
+                    try: os.remove(filename1)
+                    except OSError: pass
+                _ok = bool(await _fallback_v2(raw_text2, meta, start_time))
+                if not _ok:
+                    await message.reply_text(ux.card(
+                        "🎯 EXTRACTING",
+                        ux.fail(f"Couldn't read '{_bname}' right now. Please try again shortly.")
+                    ))
+
+            if _ok:
+                done_n += 1
+                extracted_list.append((raw_text2, _bname))
+            else:
+                fail_n += 1
             await _panel_update(_idx, _bname)
 
         # Extraction loop finished (or was stopped): clear the active-process flag.
@@ -909,10 +939,10 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             f"✅ {done_n} done · ⏭ {skip_n} skip · ❌ {fail_n} fail\n"
             + ux.LINE + "\n"
             f"🚀 Extracted by {ux.credit_link()}\n"
-            + ux.info("Aur ID bhejo · /done khatam · /logout account")
+            + ux.info("Send another ID · /done to finish · /logout to switch account")
         )
         if extracted_list:
-            _blf = f"batch_list_{message.chat.id}.txt"
+            _blf = ux.fname(app_name, "Extracted")
             try:
                 with open(_blf, "w", encoding="utf-8") as _bf:
                     for _bid, _bnm in extracted_list:

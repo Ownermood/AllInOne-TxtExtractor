@@ -19,7 +19,7 @@ async def send_otpp(app, message):
         name = raw.split('.')[0].replace("api", "") or "AppX"
         await send_otp(app, message, raw, name)
     else:
-        await app.send_message(message.chat.id, "❌ AppX app nahi mila. Website, API host, ya app ka naam bhejo — ya /getapi se list me dhoondo.")
+        await app.send_message(message.chat.id, "❌ AppX app not found. Send a website, API host, or app name — or search the list with /getapi.")
         
 async def send_otp(app, message, api, name):
     api_base = api if api.startswith(("http://", "https://")) else f"https://{api}"
