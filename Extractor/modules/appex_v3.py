@@ -1,5 +1,6 @@
 import requests
-import threading 
+import re as _re_mod
+import threading
 import json
 import cloudscraper
 from pyrogram import filters
@@ -250,6 +251,18 @@ def _clean_token(raw: str) -> str:
     return "".join(t.split())
 
 
+def _parse_retry_after(err: str):
+    """Pull a Retry-After seconds value out of a '... (Retry-After 42s)' marker.
+    Returns an int capped at 120, or None when absent/unparseable."""
+    try:
+        m = _re_mod.search(r"Retry-After\s*(\d+)", err or "")
+        if m:
+            return max(1, min(int(m.group(1)), 120))
+    except Exception:
+        pass
+    return None
+
+
 def _fetch_my_courses(scraper, api_base: str, userid: str, headers: dict) -> tuple[list, str]:
     """Fetch courses cleanly from AppX endpoints with polite HTTP 429 handling."""
     hdr = dict(headers)
@@ -269,11 +282,11 @@ def _fetch_my_courses(scraper, api_base: str, userid: str, headers: dict) -> tup
         try:
             resp = scraper.get(url, headers=hdr, timeout=25)
             if resp.status_code == 429:
-                retry_after = min(int(resp.headers.get("Retry-After", "3") or "3"), 5)
-                time.sleep(retry_after)
-                resp = requests.get(url, headers=hdr, timeout=25)
-                if resp.status_code == 429:
-                    return [], "HTTP 429: Too Many Requests — wait 1–2 minutes and try again"
+                # Return a 429 marker immediately; the async caller does the
+                # (non-blocking) wait and retry so the bot doesn't freeze.
+                retry_after = (resp.headers.get("Retry-After", "") or "").strip()
+                tag = f" (Retry-After {retry_after})" if retry_after else ""
+                return [], f"HTTP 429: Too Many Requests{tag}"
             body_text = (resp.text or "").lstrip("\ufeff").strip()
             if not body_text:
                 errors.append(f"HTTP {resp.status_code} (empty body)")
@@ -364,7 +377,34 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 "_(Cached batches loaded instantly — send `/logout` anytime to switch account)_"
             )
         else:
-            courses, _err = _fetch_my_courses(scraper, api_base, s_uid, s_hdr)
+            # Refresh course list. On HTTP 429 auto-wait (non-blocking) and
+            # retry the SAME fetch with growing backoff — the user never has to
+            # retry by hand. Respect Retry-After when the server sends it.
+            courses, _err = [], ""
+            _wait_msg = None
+            for _att in range(1, 6):
+                courses, _err = _fetch_my_courses(scraper, api_base, s_uid, s_hdr)
+                if courses or "429" not in (_err or ""):
+                    break
+                _ra = _parse_retry_after(_err)
+                _wait = _ra if _ra else min(15 * _att, 90)
+                try:
+                    _txt = (
+                        f"⏸ **{app_name}** ne thodi der ke liye roka (HTTP 429).\n"
+                        f"`{_wait}s` me khud dobara try karunga — aapko kuch nahi karna."
+                    )
+                    if _wait_msg is None:
+                        _wait_msg = await message.reply_text(_txt)
+                    else:
+                        await _wait_msg.edit_text(_txt)
+                except Exception:
+                    pass
+                await asyncio.sleep(_wait)
+            if _wait_msg is not None:
+                try:
+                    await _wait_msg.delete()
+                except Exception:
+                    pass
             if courses:
                 userid, token, hdr1 = s_uid, s_token, s_hdr
                 _save_appx_session(message.chat.id, api_base, userid, token, app_name, courses=courses)
@@ -374,8 +414,8 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 )
             elif "429" in (_err or ""):
                 return await message.reply_text(
-                    f"⏳ **Rate limited by {app_name} (`HTTP 429`).**\n"
-                    "Your saved login is still safe — please wait 1–2 minutes and try again!"
+                    f"⏳ **{app_name}** abhi kaafi busy hai (HTTP 429). Maine kai baar khud try kiya.\n"
+                    "Aapki login safe hai — 2-3 minute baad `/appxm` dobara bhej dena."
                 )
             else:
                 _clear_appx_session(message.chat.id, api_base)
@@ -717,6 +757,11 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                 skip_n = total_n - (done_n + fail_n)
                 break
 
+            # Small gap between batches on a multi-batch ("all") run so the
+            # AppX server is hit less hard and 429s are less likely.
+            if total_n > 1 and _idx > 1:
+                await asyncio.sleep(1.5)
+
             meta = batch_meta.get(raw_text2, {})
             cp = meta.get("thumb", "")
             start_d = meta.get("start", "")
@@ -731,14 +776,25 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             # (direct subject fetch) instead of failing the batch outright.
             r = None
             fetch_err = None
-            for _attempt in range(1, 4):
+            for _attempt in range(1, 6):
                 try:
                     _resp = scraper.get(f"{api_base}/get/course_by_id?id={raw_text2}", headers=hdr1, timeout=25)
                     _status = getattr(_resp, "status_code", 0)
                     if _status == 429:
-                        _wait = min(int(_resp.headers.get("Retry-After", "3") or "3"), 5)
-                        await asyncio.sleep(_wait)
+                        # Auto-wait and resume the same batch; respect Retry-After.
+                        _ra = (_resp.headers.get("Retry-After", "") or "").strip()
+                        _wait = max(1, min(int(_ra), 90)) if _ra.isdigit() else min(15 * _attempt, 90)
                         fetch_err = "HTTP 429 (rate limited)"
+                        try:
+                            await panel.edit_text(
+                                f"📚 Total: {total_n} batch(es)\n"
+                                f"⏸ {_idx}/{total_n} → {_bname}\n"
+                                f"Server ne roka (429), {_wait}s me khud aage badhega...\n"
+                                f"✅ Done: {done_n}   ⏭ Skipped: {skip_n}   ❌ Fail: {fail_n}"
+                            )
+                        except Exception:
+                            pass
+                        await asyncio.sleep(_wait)
                         continue
                     if _status and _status != 200:
                         fetch_err = f"HTTP {_status}"
