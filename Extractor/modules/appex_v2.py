@@ -13,7 +13,13 @@ import time
 from config import PREMIUM_LOGS, join
 from datetime import datetime
 import pytz
-import config 
+import config
+
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
 
 
 join = config.join
@@ -276,6 +282,7 @@ async def appex_v2_txt(app, message, api, name):
                 #  f"**Batch Purchase At:** {pricing}")
         await app.send_document(message.chat.id, filename, caption=caption)
         await app.send_document(PREMIUM_LOGS, filename, caption = caption)
+        await _archive_txt(app, filename, name or "AppX", batch_name=sanitized_course_name)
         os.remove(filename)
         await message.reply_text("Done✅")
 

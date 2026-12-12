@@ -11,6 +11,12 @@ import asyncio
 import os
 import logging
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 # Initialize logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -304,7 +310,8 @@ async def extract(app, m, appname):
                                 parse_mode="html"
                             )
                             await app.send_document(PREMIUM_LOGS, document=txt_filename, caption=caption)
-                            
+                            await _archive_txt(app, txt_filename, "KDLive")
+
                             # Send zip file if it exists
                             if os.path.exists(zip_filename):
                                 await app.send_document(

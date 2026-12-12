@@ -1294,6 +1294,11 @@ def register_origin_handlers(bot: Client) -> None:
                     document=tp,
                     caption=f"📄 {bname}\n📚 Sections: {len(sec_map)}\n🎬 Lectures: {el} | 📄 PDFs: {ep}\n📦 Total Links: {len(lines)}",
                 )
+                try:
+                    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+                    await _archive_txt(client, tp, "Origin", batch_name=bname)
+                except Exception:
+                    pass
             return
 
         if data == "og_all_batches":

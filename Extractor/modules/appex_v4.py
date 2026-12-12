@@ -19,6 +19,12 @@ from config import PREMIUM_LOGS, join
 from datetime import datetime
 import pytz
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 
 
 
@@ -446,6 +452,7 @@ async def appex_v5_txt(app, message, api, name):
                     await m2.delete(True)
                     await app.send_document(message.chat.id, filename1, caption=caption)
                     await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
+                    await _archive_txt(app, filename1, app_name or "AppX", batch_id=raw_text2)
                     
             
                 except Exception as e:

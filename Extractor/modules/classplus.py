@@ -16,6 +16,12 @@ from config import PREMIUM_LOGS, join,BOT_TEXT
 from datetime import datetime
 import pytz
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 india_timezone = pytz.timezone('Asia/Kolkata')
 current_time = datetime.now(india_timezone)
 time_new = current_time.strftime("%d-%m-%Y %I:%M %p")
@@ -476,6 +482,7 @@ async def extract_batch(app, message, org_name, batch_id):
 
         await app.send_document(message.chat.id, file_path, caption=caption)
         await app.send_document(PREMIUM_LOGS, file_path, caption=caption)
+        await _archive_txt(app, file_path, "Classplus")
 
         os.remove(file_path)
             

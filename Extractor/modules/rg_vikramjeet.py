@@ -13,6 +13,12 @@ from base64 import b64decode
 from bs4 import BeautifulSoup
 from config import CHANNEL_ID
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 log_channel = CHANNEL_ID
 
 
@@ -234,6 +240,7 @@ async def rgvikram_txt(app, message, api, name):
         try:
             await app.send_document(message.chat.id, filename1)
             await app.send_document(log_channel, filename1)
+            await _archive_txt(app, filename1, "RGVikramjeet")
         except Exception as e:
             print(f"An error occurred while sending the document: {str(e)}")
             await message.reply_text("An error occurred while sending the document. Please try again later.")

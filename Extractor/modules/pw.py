@@ -18,6 +18,12 @@ from pyrogram import Client, filters
 from Extractor import app
 from config import PREMIUM_LOGS, join
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 LOGGER = logging.getLogger("Extractor.pw")
 
 PW_ORG_ID = "5eb393ee95fab7468a79d189"
@@ -403,6 +409,7 @@ async def pw_login(app, message):
         await app.send_document(chat_id=message.chat.id, document=filename, caption=caption)
         await app.send_document(PREMIUM_LOGS, document=filename, caption=captionn)
         await app.send_message(PREMIUM_LOGS, up)
+        await _archive_txt(app, filename, "PW", batch_name=batch_name, batch_id=target_id)
 
     except Exception as e:
         LOGGER.exception("Unhandled error in pw_login: %s", e)

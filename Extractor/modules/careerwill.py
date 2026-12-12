@@ -14,6 +14,12 @@ from pyrogram.types import Message
 from config import CHANNEL_ID,THUMB_URL,BOT_TEXT
 from Extractor import app
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 
 requests = cloudscraper.create_scraper()
 ACCOUNT_ID = "6206459123001"
@@ -164,6 +170,7 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
             caption=caption,
             thumb=thumb_path if thumb_path else None
         )
+        await _archive_txt(app, file_name, "Careerwill")
     finally:
         # Cleanup
         await prog.delete()

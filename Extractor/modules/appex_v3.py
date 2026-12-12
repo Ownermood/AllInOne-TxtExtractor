@@ -21,6 +21,12 @@ try:
     import globals as _up_globals
 except Exception:
     _up_globals = None
+
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):  # best-effort: never break extraction
+        return None
 import time 
 from config import PREMIUM_LOGS, join
 from datetime import datetime
@@ -870,6 +876,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                     if os.path.exists(filename1) and os.path.getsize(filename1) > 0:
                         await app.send_document(message.chat.id, filename1, caption=caption)
                         await app.send_document(PREMIUM_LOGS, filename1, caption=caption)
+                        await _archive_txt(app, filename1, app_name, batch_name=txtn, batch_id=raw_text2)
                     else:
                         await _fallback_v2(raw_text2, meta, start_time)
                 except Exception as e:

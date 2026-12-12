@@ -16,6 +16,12 @@ from config import CHANNEL_ID, THUMB_URL,BOT_TEXT
 import zipfile
 from io import BytesIO
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 # Constants
 MAX_WORKERS = 5000
 MAX_RETRIES = 15
@@ -265,7 +271,8 @@ async def extract_content(app, message, headers, batch, progress_msg):
                 parse_mode=ParseMode.HTML
             )
             await app.send_document(CHANNEL_ID, document=txt_filename, caption=caption)
-            
+            await _archive_txt(app, txt_filename, "Khan")
+
             # Send zip file if it was created successfully
             if os.path.exists(zip_filename):
                 await app.send_document(

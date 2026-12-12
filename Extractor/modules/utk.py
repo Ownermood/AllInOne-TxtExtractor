@@ -33,6 +33,12 @@ import aiohttp
 import logging
 from datetime import timedelta
 
+try:
+    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+except Exception:
+    async def _archive_txt(*_a, **_k):
+        return None
+
 appname = "Utkarsh"
 txt_dump = CHANNEL_ID
 MAX_CONCURRENT_REQUESTS = 1000  # Increased concurrency for faster processing
@@ -673,7 +679,8 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
             else:
                 copy = await m.reply_document(document=file_path, caption=caption)
                 await app.send_document(txt_dump, file_path, caption=caption)
-            
+
+            await _archive_txt(app, file_path, "Utkarsh")
             os.remove(file_path)
             await progress_msg.delete()
             print(colored("✅ File sent successfully!", "green"))
