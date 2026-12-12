@@ -22,6 +22,7 @@ from topic_handler import (
     get_or_create_forum_topic,
     send_document_with_fallback,
     send_video_with_fallback,
+    BRAND_THUMB,
 )
 from vars import CREDIT, CREDIT_LINK, OWNER
 from utils import diagnose_failure
@@ -731,9 +732,14 @@ async def _run_origin_engine(
                             bot, upload_chat_id, fpath, caption, tid, parse_mode=ParseMode.HTML
                         )
                     else:
-                        await bot.send_document(upload_chat_id, document=fpath, caption=caption, parse_mode=ParseMode.HTML)
+                        _pdf_kw = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
+                        await bot.send_document(upload_chat_id, document=fpath, caption=caption, parse_mode=ParseMode.HTML, **_pdf_kw)
                 else:
+                    # Keep the lecture's own poster when available; otherwise fall back
+                    # to the brand thumbnail (CLAT OWNER) so every video still has one.
                     thumb = media.get("thumb_path") if (prefs["send_thumbnail"] and is_valid_image(media.get("thumb_path"))) else None
+                    if not thumb and os.path.isfile(BRAND_THUMB):
+                        thumb = BRAND_THUMB
                     if tid:
                         await send_video_with_fallback(
                             bot, upload_chat_id, fpath, caption, tid, thumb=thumb, supports_streaming=True, parse_mode=ParseMode.HTML
@@ -1237,15 +1243,16 @@ def register_origin_handlers(bot: Client) -> None:
                 path, title = await asyncio.to_thread(download_public_video, media_url, work_dir)
                 size = os.path.getsize(path)
                 caption = f"🎬 <b>{html.escape(title[:180])}</b>\n<code>{size / (1024 * 1024):.1f} MB</code>"
+                _vt = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
                 try:
                     await client.send_video(
                         msg.chat.id, video=path, caption=caption,
-                        parse_mode=ParseMode.HTML, supports_streaming=True,
+                        parse_mode=ParseMode.HTML, supports_streaming=True, **_vt,
                     )
                 except Exception:
                     await client.send_document(
                         msg.chat.id, document=path, caption=caption,
-                        parse_mode=ParseMode.HTML,
+                        parse_mode=ParseMode.HTML, **_vt,
                     )
                 try:
                     await status.delete()
@@ -1299,9 +1306,10 @@ def register_origin_handlers(bot: Client) -> None:
                     pass
                 output_path = os.path.join(work_dir, "unlocked.pdf")
                 await asyncio.to_thread(unlock_pdf_file, source_path, password, output_path)
+                _ut = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
                 await client.send_document(
                     msg.chat.id, document=output_path,
-                    caption="✅ Unlocked PDF copy ready.",
+                    caption="✅ Unlocked PDF copy ready.", **_ut,
                 )
             except asyncio.CancelledError:
                 # User moved on to another menu; close quietly, finally cleans up.
@@ -1410,10 +1418,12 @@ def register_origin_handlers(bot: Client) -> None:
                 tp = os.path.join(td, f"{safe}.txt")
                 with open(tp, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines) + "\n")
+                _bt = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
                 await client.send_document(
                     msg.chat.id,
                     document=tp,
                     caption=f"📄 {bname}\n📚 Sections: {len(sec_map)}\n🎬 Lectures: {el} | 📄 PDFs: {ep}\n📦 Total Links: {len(lines)}",
+                    **_bt,
                 )
                 try:
                     from Extractor.modules.txt_archive import archive_txt as _archive_txt
@@ -1461,10 +1471,12 @@ def register_origin_handlers(bot: Client) -> None:
                 tp = os.path.join(td, f"{safe} (All PDF).txt")
                 with open(tp, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines) + "\n")
+                _bt = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
                 await client.send_document(
                     msg.chat.id,
                     document=tp,
                     caption=f"📄 {bname} — All PDF\n📚 Sections: {len(sec_map)}\n📄 PDFs: {len(lines)}\n📦 Total Links: {len(lines)}",
+                    **_bt,
                 )
                 try:
                     from Extractor.modules.txt_archive import archive_txt as _archive_txt

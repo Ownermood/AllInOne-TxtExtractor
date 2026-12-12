@@ -1,7 +1,26 @@
 
+import os
 import aiohttp
 import asyncio
 from vars import BOT_TOKEN
+
+# Brand thumbnail (CLAT OWNER) used by default on document uploads (PDF/TXT/etc.)
+# when the caller passes no thumb. drm_handler may point _DOC_THUMB at the user's
+# own thumbnail so that setting overrides the brand default.
+BRAND_THUMB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "clat_owner_thumb.jpg")
+_DOC_THUMB = None  # per-run custom thumb path, or None -> fall back to BRAND_THUMB
+
+
+def set_doc_thumb(path):
+    """Set the per-run document thumbnail (the user's own thumbnail). Pass None or
+    '/d' to clear it so document uploads fall back to the brand thumbnail."""
+    global _DOC_THUMB
+    _DOC_THUMB = path if (path and str(path) != "/d" and os.path.isfile(str(path))) else None
+
+
+def _default_doc_thumb():
+    t = _DOC_THUMB or BRAND_THUMB
+    return t if (t and os.path.isfile(str(t))) else None
 
 # Cache to store topic_name -> thread_id mapping to avoid API spam
 # Format: { chat_id: { "Topic Name": thread_id } }
@@ -129,6 +148,10 @@ async def _send_in_thread(send, chat_id, message_thread_id, **kwargs):
 
 
 async def send_document_with_fallback(bot, chat_id, document, caption, message_thread_id, **kwargs):
+    if "thumb" not in kwargs:
+        _dt = _default_doc_thumb()
+        if _dt:
+            kwargs["thumb"] = _dt
     return await _send_in_thread(bot.send_document, chat_id, message_thread_id, document=document, caption=caption, **kwargs)
 
 

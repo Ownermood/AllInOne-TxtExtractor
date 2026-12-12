@@ -98,7 +98,7 @@ def _install_stubs():
     _mod("db", db=types.SimpleNamespace(is_admin=lambda x: True, is_user_authorized=lambda *a: True))
     _mod("saini", download_video=_dl_video, direct_download_file=_dl_file, send_vid=_send_vid)
     _mod("topic_handler", get_or_create_forum_topic=_topic, send_document_with_fallback=_send_doc,
-         send_photo_with_fallback=None)
+         send_photo_with_fallback=None, set_doc_thumb=lambda *a, **k: None, BRAND_THUMB="")
 
     async def wait_button(bot, msg, user_id, timeout=60):
         text = str(getattr(msg, "text", ""))

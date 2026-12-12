@@ -16,7 +16,7 @@ except Exception:
     tgcrypto = None
 import cloudscraper
 
-from topic_handler import get_or_create_forum_topic, send_document_with_fallback, send_photo_with_fallback
+from topic_handler import get_or_create_forum_topic, send_document_with_fallback, send_photo_with_fallback, set_doc_thumb, BRAND_THUMB
 import saini as helper
 import cw_helper
 from hls_keyline import parse_inline_hls_key as _parse_inline_hls_key
@@ -702,7 +702,8 @@ async def drm_handler(bot: Client, m: Message):
     if is_txt:
         x = await m.download()
         try:
-            await bot.send_document(OWNER, x)
+            _txt_kw = {"thumb": BRAND_THUMB} if os.path.isfile(BRAND_THUMB) else {}
+            await bot.send_document(OWNER, x, **_txt_kw)
         except Exception:
             pass
         await m.delete(True)
@@ -825,6 +826,14 @@ async def drm_handler(bot: Client, m: Message):
         except Exception as e:
             print(f"Thumbnail download failed, using auto thumbnail: {e}")
             thumb = "/d"
+
+    # Brand thumbnail (CLAT OWNER) is the default on uploads; the user's own
+    # thumbnail (set by photo) overrides it when present. For videos: use the
+    # brand thumb instead of the auto video frame when no custom one is set.
+    if thumb == "/d" and os.path.isfile(BRAND_THUMB):
+        thumb = BRAND_THUMB
+    # Same thumb drives document uploads (PDF/TXT/HTML/audio) via the send helper.
+    set_doc_thumb(thumb)
 
     try:
         if m.document and raw_text == "1":
