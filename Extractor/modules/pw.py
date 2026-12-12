@@ -478,7 +478,7 @@ async def pw_login(app, message):
             f"🌐 Join: {join}\n"
             f"❄️ Date: {time_new}\n"
             f"{ux.LINE}\n"
-            f"🚀 Extracted by: {ux.credit()}",
+            f"🚀 Extracted by: {ux.credit_link()}",
         )
 
         await app.send_document(chat_id=message.chat.id, document=filename, caption=caption)

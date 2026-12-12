@@ -231,7 +231,7 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                 f"🎬 Videos: {video_count}\n"
                 f"📄 PDFs: {pdf_count}\n"
                 f"🔐 Protected: {encrypted_count}\n\n"
-                f"🚀 Extracted by: {ux.credit()}\n"
+                f"🚀 Extracted by: {ux.credit_link()}\n"
                 f"{BOT_TEXT}"
             )
 

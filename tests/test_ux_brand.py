@@ -18,10 +18,13 @@ def _load_ux():
     return mod
 
 
+_BRAND = "𝐂𝐋𝐀𝐓 𝐎𝐖𝐍𝐄𝐑"  # Unicode-bold, exactly as the owner wrote it
+
+
 def test_credit_defaults_to_clat_owner():
     ux = _load_ux()
-    assert ux.BRAND == "CLAT OWNER"
-    assert ux.credit() == "CLAT OWNER"
+    assert ux.BRAND == _BRAND
+    assert ux.credit() == _BRAND
 
 
 def test_credit_explicit_name_wins():
@@ -32,8 +35,20 @@ def test_credit_explicit_name_wins():
 
 def test_credit_empty_falls_back_to_brand():
     ux = _load_ux()
-    assert ux.credit("") == "CLAT OWNER"
-    assert ux.credit("   ") == "CLAT OWNER"
+    assert ux.credit("") == _BRAND
+    assert ux.credit("   ") == _BRAND
+
+
+def test_credit_link_is_inline_anchor_to_clat_owner():
+    ux = _load_ux()
+    out = ux.credit_link()
+    assert out == f'<a href="https://t.me/CLAT_OWNER">{_BRAND}</a>'
+
+
+def test_credit_link_override_name_and_link():
+    ux = _load_ux()
+    out = ux.credit_link("My Brand", "https://t.me/mybrand")
+    assert out == '<a href="https://t.me/mybrand">My Brand</a>'
 
 
 def test_card_has_one_divider_under_title():

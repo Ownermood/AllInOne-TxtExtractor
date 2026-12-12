@@ -178,7 +178,7 @@ async def adda_command_handler(app, m):
                     f"🔗 Links: {link_count}\n"
                     f"🔗 Join: {join}\n"
                     f"{ux.LINE}\n"
-                    f"🚀 Extracted by: {ux.credit()}"
+                    f"🚀 Extracted by: {ux.credit_link()}"
                 )
                 await m.reply_document(file_name, caption=caption)
                 await app.send_document(PREMIUM_LOGS, file_name, caption=caption)

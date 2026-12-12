@@ -858,7 +858,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                     f"📚 {txtn} · {app_name}\n"
                     f"⌛ {elapsed_time:.1f}s · ❄️ {time_new}\n"
                     + ux.LINE + "\n"
-                    f"🚀 Extracted by {ux.credit()}"
+                    f"🚀 Extracted by {ux.credit_link()}"
                 )
 
                 try:
@@ -895,7 +895,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             f"{app_name}\n"
             f"✅ {done_n} done · ⏭ {skip_n} skip · ❌ {fail_n} fail\n"
             + ux.LINE + "\n"
-            f"🚀 Extracted by {ux.credit()}\n"
+            f"🚀 Extracted by {ux.credit_link()}\n"
             + ux.info("Aur ID bhejo · /done khatam · /logout account")
         )
         if extracted_list:

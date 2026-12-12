@@ -12,13 +12,15 @@ share a single divider character and width.
 # The one divider used everywhere (same width as uploader/ui.py LINE).
 LINE = "━━━━━━━━━━━━━━━━━━"
 
-# The one brand shown on every extracted file/summary. Owner can override via
-# the CREDIT env var; otherwise this is the default brand.
-BRAND = "CLAT OWNER"
+# The one brand shown on every extracted file/summary, written exactly as the
+# owner wants it (Unicode-bold) and linked like the existing uploader credit.
+# Owner can override the text via CREDIT and the link via CREDIT_LINK.
+BRAND = "𝐂𝐋𝐀𝐓 𝐎𝐖𝐍𝐄𝐑"
+BRAND_LINK = "https://t.me/CLAT_OWNER"
 
 
 def credit(name: str = "") -> str:
-    """Brand/credit string for 'Extracted by' lines.
+    """Plain-text brand for 'Extracted by' lines (filenames/logs or no-link).
 
     Precedence: an explicit `name` → an owner-set CREDIT env (not the default
     bot text) → BRAND. config holds only env constants, so a lazy, guarded
@@ -35,6 +37,29 @@ def credit(name: str = "") -> str:
     except Exception:
         pass
     return BRAND
+
+
+def credit_link(name: str = "", link: str = "") -> str:
+    """Clickable inline brand, same style as the uploader credit link.
+
+    Renders as an HTML anchor (Pyrogram's default parse mode handles HTML).
+    Text precedence follows credit(); the URL uses an explicit `link`, else an
+    owner-set CREDIT_LINK, else BRAND_LINK.
+    """
+    import html as _h
+    by = credit(name)
+    url = (link or "").strip()
+    if not url:
+        try:
+            import config as _c
+            _cl = (getattr(_c, "CREDIT_LINK", "") or "").strip()
+            if _cl:
+                url = _cl
+        except Exception:
+            pass
+    if not url:
+        url = BRAND_LINK
+    return f'<a href="{_h.escape(url, quote=True)}">{_h.escape(by)}</a>'
 
 
 def card(title: str, body: str = "") -> str:

@@ -180,7 +180,7 @@ async def my_pathshala_login(app, message):
                                 f"🎬 Videos: {video_count}\n"
                                 f"📄 PDFs: {pdf_count}\n"
                                 f"📑 Docs: {doc_count}\n\n"
-                                f"🚀 Extracted by: {ux.credit()}\n"
+                                f"🚀 Extracted by: {ux.credit_link()}\n"
                                 f"{BOT_TEXT}"
                             )
 

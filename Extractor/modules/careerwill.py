@@ -141,7 +141,7 @@ async def careerdl(app, message, headers, raw_text2, token, raw_text3, prog, nam
         f"📚 Batch: {name}\n"
         f"📅 Date: {current_date} IST\n"
         f"🎬 Videos: {total_videos} · 📄 Notes: {total_notes} · 🔗 Total: {total_videos + total_notes}\n"
-        f"✍️ Extracted by: {ux.credit()}\n"
+        f"✍️ Extracted by: {ux.credit_link()}\n"
         f"{BOT_TEXT}",
     )
 

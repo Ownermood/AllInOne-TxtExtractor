@@ -643,7 +643,7 @@ async def login(app, user_id, m, all_urls, start_time, bname, batch_id, progress
             f"📑 Docs: {doc_count}\n"
             f"📦 Others: {other_count}\n"
             f"🔐 Protected: {drm_count}\n\n"
-            f"🚀 Extracted by: {ux.credit()}"
+            f"🚀 Extracted by: {ux.credit_link()}"
         )
         
         # Send file with thumbnail
