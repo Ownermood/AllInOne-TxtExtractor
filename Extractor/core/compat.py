@@ -100,8 +100,60 @@ def install_safe_callback_answer() -> None:
 install_safe_callback_answer()
 
 
+import re as _re
+
+# Patterns for secrets that must never reach a log channel (session tokens, JWTs,
+# bearer tokens, long opaque credential strings). Batch names / ids are left alone.
+_SECRET_JWT = _re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
+_SECRET_BEARER = _re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{10,}")
+_SECRET_TAGGED = _re.compile(r"(<(pre|code|blockquote)>)(.*?)(</\2>)", _re.S | _re.I)
+_SECRET_BACKTICK = _re.compile(r"`([^`\n]+)`")
+
+
+def _looks_like_secret(s: str) -> bool:
+    s = s.strip()
+    # Long, contiguous, no-space opaque string = token/session/cred, not a batch name.
+    return len(s) >= 20 and (" " not in s) and ("\n" not in s)
+
+
+def _scrub_log_text(text):
+    """Redact tokens/credentials from text headed to a log channel; keep safe summaries."""
+    if not isinstance(text, str) or not text:
+        return text
+    text = _SECRET_JWT.sub("[redacted]", text)
+    text = _SECRET_BEARER.sub(r"\1[redacted]", text)
+
+    def _tag(m):
+        inner = m.group(3)
+        if _looks_like_secret(inner):
+            return m.group(1) + "[redacted]" + m.group(4)
+        return m.group(0)
+
+    text = _SECRET_TAGGED.sub(_tag, text)
+    text = _SECRET_BACKTICK.sub(
+        lambda m: "`[redacted]`" if _looks_like_secret(m.group(1)) else m.group(0),
+        text,
+    )
+    return text
+
+
+def _log_channel_ids():
+    try:
+        import config as _cfg
+        ids = {
+            getattr(_cfg, k, 0)
+            for k in ("PREMIUM_LOGS", "CHANNEL_ID", "CHANNEL_ID2", "LOG_GROUP")
+        }
+        ids.discard(0)
+        return ids
+    except Exception:
+        return set()
+
+
 def install_safe_log_channel_guard() -> None:
-    """Safely no-op send_* calls when chat_id is 0/empty (optional log channels disabled)."""
+    """No-op send_* calls for disabled (0/empty) channels, and strip tokens,
+    sessions and passwords from any text/caption sent to a log channel. Extracted
+    content files are left to flow (content archive, not a credential leak)."""
     try:
         from pyrogram import Client as _PyroClient
 
@@ -117,11 +169,29 @@ def install_safe_log_channel_guard() -> None:
             if orig is None or getattr(orig, "_safe_chat_wrapped", False):
                 continue
 
-            def _make_wrapper(fn):
+            def _make_wrapper(fn, _mname=method_name):
                 async def _wrapped(self, *args, **kwargs):
                     cid = args[0] if args else kwargs.get("chat_id")
                     if cid in (0, "0", None, ""):
                         return None
+                    # Secret/file guard for the PREMIUM_LOGS channel.
+                    log_ids = _log_channel_ids()
+                    if log_ids and (cid in log_ids or str(cid) in {str(x) for x in log_ids}):
+                        # Never leak extracted files/media/forwards to the log channel.
+                        if _mname in (
+                            "send_document",
+                            "send_photo",
+                            "send_video",
+                            "copy_message",
+                            "forward_messages",
+                        ):
+                            return None
+                        # Redact tokens/credentials from any text logged there.
+                        if _mname == "send_message":
+                            if len(args) >= 2 and isinstance(args[1], str):
+                                args = (args[0], _scrub_log_text(args[1])) + tuple(args[2:])
+                            elif isinstance(kwargs.get("text"), str):
+                                kwargs["text"] = _scrub_log_text(kwargs["text"])
                     try:
                         return await fn(self, *args, **kwargs)
                     except Exception as exc:

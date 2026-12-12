@@ -746,6 +746,22 @@ class TestCompatAndDatabase(unittest.TestCase):
             self.assertEqual(len(summary["pdfs"]), 1)
             self.assertEqual(len(summary["others"]), 1)
 
+    def test_log_channel_scrub_redacts_secrets(self):
+        from Extractor.core import compat
+
+        scrub = compat._scrub_log_text
+        # Tokens / sessions must be redacted wherever they are wrapped.
+        self.assertIn("[redacted]", scrub("<pre>a1b2c3d4e5f6g7h8i9j0k1l2m3</pre>"))
+        self.assertIn("[redacted]", scrub("Token <code>a1b2c3d4e5f6g7h8i9j0k1l2</code>"))
+        self.assertIn("[redacted]", scrub("`eyJhbGci.aaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbb`"))
+        self.assertIn("[redacted]", scrub("Authorization: Bearer abcDEF123456ghiJKL"))
+        self.assertNotIn("a1b2c3d4e5f6g7h8i9j0k1l2", scrub("<pre>a1b2c3d4e5f6g7h8i9j0k1l2</pre>"))
+        # Safe batch summaries (names with spaces / short ids) are left intact.
+        self.assertEqual(
+            scrub("Batch: Physics Full Course 2026 (JEE)"),
+            "Batch: Physics Full Course 2026 (JEE)",
+        )
+
     def test_mongo_in_memory_fallback(self):
         from Extractor.core.mongo import plans_db, usersdb
 
