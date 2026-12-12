@@ -1,11 +1,10 @@
-import asyncio
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from db import db
-from vars import OWNER, CREDIT
-from pyrogram import Client, filters
+from vars import OWNER
+from pyrogram import Client
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait, PeerIdInvalid, UserIsBlocked, InputUserDeactivated
 
@@ -13,8 +12,7 @@ from pyrogram.errors import FloodWait, PeerIdInvalid, UserIsBlocked, InputUserDe
 # .....,.....,.......,...,.......,....., .....,.....,.......,...,.......,.....,
 
 async def broadcast_handler(client: Client, message: Message):
-    uid = message.from_user.id if message.from_user else message.chat.id
-    if uid != OWNER and not db.is_admin(uid):
+    if message.chat.id != OWNER:
         return
     if not message.reply_to_message:
         await message.reply_text("**Reply to any message (text, photo, video, or file) with /broadcast to send it to all users.**")
@@ -60,14 +58,10 @@ async def broadcast_handler(client: Client, message: Message):
                 await client.forward_messages(user_id, message.chat.id, message.reply_to_message.id)
 
             success += 1
-        except FloodWait as fw:
-            await asyncio.sleep(getattr(fw, "value", getattr(fw, "x", 5)))
+        except (FloodWait, PeerIdInvalid, UserIsBlocked, InputUserDeactivated):
             fail += 1
             continue
-        except (PeerIdInvalid, UserIsBlocked, InputUserDeactivated):
-            fail += 1
-            continue
-        except Exception:
+        except Exception as e:
             fail += 1
             continue
 
@@ -76,8 +70,7 @@ async def broadcast_handler(client: Client, message: Message):
 # .....,.....,.......,...,.......,....., .....,.....,.......,...,.......,.....,
 
 async def broadusers_handler(client: Client, message: Message):
-    uid = message.from_user.id if message.from_user else message.chat.id
-    if uid != OWNER and not db.is_admin(uid):
+    if message.chat.id != OWNER:
         return
 
     bot_username = client.me.username

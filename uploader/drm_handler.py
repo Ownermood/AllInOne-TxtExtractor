@@ -1,76 +1,43 @@
 import os
+import html as _html
 import re
 import sys
 # Ensure root is in path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import logging
-import m3u8
-import json
 import time
-import pytz
 import asyncio
 import requests
-import subprocess
-
-LOGGER = logging.getLogger("Uploader.drm")
 import urllib
 import urllib.parse
-import yt_dlp
-from Extractor.core.compat import tgcrypto  # noqa: F401
+try:
+    import tgcrypto  # noqa: F401
+except Exception:
+    tgcrypto = None
 import cloudscraper
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import unpad
-from base64 import b64encode, b64decode
 
-from topic_handler import get_or_create_forum_topic, extract_autotopic_name, send_document_with_fallback, send_video_with_fallback, send_photo_with_fallback
-from bs4 import BeautifulSoup
+from topic_handler import get_or_create_forum_topic, send_document_with_fallback, send_photo_with_fallback
 import saini as helper
 import cw_helper
 import globals
 from db import db
-from broadcast import broadcast_handler, broadusers_handler
-from text_handler import text_to_txt
-from youtube_handler import ytm_handler, y2t_handler, getcookies_handler, cookies_handler
-from utils import progress_bar
-from vars import API_ID, API_HASH, BOT_TOKEN, OWNER, CREDIT, CREDIT_LINK, cookies_file_path
-from vars import api_url, api_token, token_cp, adda_token, photologo, photoyt, photocp, photozip
+from utils import diagnose_failure, shell_safe_url, shell_safe_name
+import ui
+from vars import OWNER, CREDIT, CREDIT_LINK
+from vars import api_url, api_token
 from aiohttp import ClientSession
-from subprocess import getstatusoutput
-from aiohttp import web
-import random
-try:
-    from pyromod import listen  # noqa: F401
-except Exception:
-    listen = None
-from pyrogram import Client, filters
-from pyrogram.types import Message, InputMediaPhoto
-from pyrogram.errors import FloodWait, PeerIdInvalid, UserIsBlocked, InputUserDeactivated
+import compat  # noqa: F401  (pyrofork listen/ask shim)
+from pyrogram import Client
+from pyrogram.enums import ParseMode
+from pyrogram.types import Message
+from pyrogram.errors import FloodWait
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-import aiohttp
-import aiofiles
-import zipfile
 import shutil
 from urllib.parse import urlparse, parse_qs
 import base64
 from custom_cipher import B64Cipher, Secret
 from cp_encn import decrypt_cp_encn_video
-from appx_al import (
-    decrypt_aes_link,
-    is_node_link,
-    resolve_isp_link,
-    resolve_node_link,
-    decrypt_xor,
-    download_xor_pdf,
-    download_encrypted_pdf,
-    download_cloudflare_pdf,
-    zip_to_video,
-    classify_appx_link,
-    get_ytdlp_appx_header_args,
-    get_appx_headers,
-    deobfuscate_ts,
-    AppxLinkInfo,
-)
+from appx_al import is_node_link, resolve_isp_link, resolve_node_link, decrypt_xor, download_xor_pdf, download_cloudflare_pdf, zip_to_video, classify_appx_link, get_ytdlp_appx_header_args
 
 # Classplus Headers for API calls
 cp_headers = {
@@ -154,44 +121,425 @@ def youtube_format(raw_text2):
 # ---------------------------------------------------------
 # YOUTUBE DOWNLOAD HANDLER (TURBO — aria2c + 16 threads + native fallback)
 # ---------------------------------------------------------
-async def download_youtube(url, ytf, name, cookies=None):
-    output_file = f"{name}.mp4"
-    cmd = _ytdlp_cmd(ytf, url, output_file, cookies=cookies, use_aria=True)
+_QUALITY_RES = {"144": "256x144", "240": "426x240", "360": "640x360",
+                "480": "854x480", "720": "1280x720", "1080": "1920x1080"}
 
-    try:
-        process = await asyncio.create_subprocess_shell(
-            cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
 
-        stdout, stderr = await process.communicate()
+# ─── Topic name, CLAT index caption, end-of-batch topic index ────────────────
+def _leading_groups(text, limit=2):
+    """Balanced () / [] groups at the very start of `text`, back to back.
+    Returns ([inner texts], rest after the last group)."""
+    groups, pos, n = [], 0, len(text)
+    while len(groups) < limit:
+        while pos < n and text[pos] == " ":
+            pos += 1
+        if pos >= n or text[pos] not in "([":
+            break
+        stack, start = [], pos
+        while pos < n:
+            ch = text[pos]
+            if ch in "([":
+                stack.append(ch)
+            elif ch in ")]" and stack and ((stack[-1] == "(" and ch == ")") or (stack[-1] == "[" and ch == "]")):
+                stack.pop()
+                if not stack:
+                    break
+            pos += 1
+        if stack:
+            break
+        groups.append(text[start + 1:pos])
+        pos += 1
+    return groups, text[pos:]
 
-        if process.returncode != 0 or not os.path.exists(output_file):
-            if shutil.which("aria2c"):
-                cmd_fb = _ytdlp_cmd(ytf, url, output_file, cookies=cookies, use_aria=False)
-                process = await asyncio.create_subprocess_shell(
-                    cmd_fb,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE
-                )
-                stdout, stderr = await process.communicate()
 
-        if process.returncode == 0:
-            if os.path.exists(output_file) and os.path.getsize(output_file) > 0:
-                print(f"YouTube download complete: {output_file}")
-                return output_file
-            else:
-                print("Download finished but file missing.")
-                return None
-        else:
-            print("YouTube download failed:")
-            print(stderr.decode(errors="ignore"))
-            return None
-
-    except Exception as e:
-        print(f"Error during YouTube download: {e}")
+def _two_level(raw_title):
+    """'(Section)(Topic > Title):url' -> (section, topic, title), else None."""
+    groups, rest = _leading_groups((raw_title or "").strip())
+    if len(groups) != 2 or ">" not in groups[1] or ">>" in groups[1]:
         return None
+    clean = lambda t: re.sub(r"\s+", " ", t).strip()
+    section = clean(groups[0])
+    sub, title = (clean(x) for x in groups[1].split(">", 1))
+    rest = re.sub(r"^[\s:]+", "", rest)
+    for marker in (":https", ":http", "https", "http"):
+        if rest.rstrip().endswith(marker):
+            rest = rest.rstrip()[:-len(marker)]
+            break
+    rest = clean(rest).rstrip(":").strip()
+    if rest:
+        title = f"{title} {rest}".strip()
+    if not section or not sub or not title:
+        return None
+    return section, sub, title
+
+
+def _section_title(raw_title):
+    """'[Section](Title):url' with nothing after the two groups -> (section, title), else None."""
+    groups, rest = _leading_groups((raw_title or "").strip())
+    if len(groups) != 2:
+        return None
+    rest = re.sub(r"(:?https?)?\s*$", "", rest).strip(" :")
+    if rest:
+        return None
+    clean = lambda t: re.sub(r"\s+", " ", t).strip()
+    section, title = clean(groups[0]), clean(groups[1])
+    if not section or not title:
+        return None
+    return section, title
+
+
+def _topic_group(raw_title, name1):
+    """Name used for the forum topic / channel header / end index.
+    Two-level lines give 'Section - Topic' (just 'Section' when the topic repeats it)."""
+    two = _two_level(raw_title)
+    if two:
+        section, sub, _ = two
+        if section.lower().startswith(sub.lower()):  # 'English Language' + 'English'
+            return section
+        return f"{section} - {sub}"
+    return _split_topic(raw_title, name1)[0]
+
+
+def _split_topic(raw_title, name1):
+    """(Topic) Title:url  ->  (topic, title). Same rules the TXT caption always used.
+    Topic is \"Untitled\" when the line does not start with ( or [."""
+    two = _two_level(raw_title)
+    if two:  # (Section)(Topic > Title): caption Topic = Topic, Title = Title
+        return two[1], two[2]
+    st = _section_title(raw_title)
+    if st:  # [Section](Title): caption Topic = Section, Title = Title
+        return st
+    raw_title = raw_title or ""
+    t_name = "Untitled"
+    v_name = name1
+
+    clean_title = raw_title.strip()
+
+    # Helper: strip URL from v_name 
+    # links are split on "://" so links[i][0] ends with ":https" or ":http" (without "://")
+    def strip_url(text):
+        for marker in [":https", ":http", "https", "http"]:
+            if text.rstrip().endswith(marker):
+                text = text.rstrip()[:-(len(marker))]
+                break
+        return text.strip()
+
+    # Rule: Only extract topic if filename starts with ( or [
+    if clean_title.startswith("(") or clean_title.startswith("["):
+        # Check for ">>" separator first
+        if ">>" in raw_title:
+            parts = raw_title.split(">>", 1)
+            pre_part = parts[0].strip()
+
+            # Find first bracket group in pre_part
+            p_stack = []
+            p_start = -1
+            p_end = -1
+            for idx, char in enumerate(pre_part):
+                if char in "([":
+                    if not p_stack: p_start = idx
+                    p_stack.append(char)
+                elif char in ")]":
+                    if p_stack:
+                        last_open = p_stack[-1]
+                        if (last_open == "(" and char == ")") or (last_open == "[" and char == "]"):
+                            p_stack.pop()
+                            if not p_stack:
+                                p_end = idx
+                                break
+
+            if p_start == 0 and p_end != -1:
+                t_name = pre_part[p_end+1:].strip()
+                if not t_name:
+                    t_name = pre_part[1:p_end].strip()
+            else:
+                t_name = pre_part
+
+            v_name = strip_url(parts[1].strip())
+
+        else:
+            # No ">>" — extract bracket groups
+            groups = []
+            curr_stack = []
+            curr_start = -1
+
+            for idx, char in enumerate(raw_title):
+                if char in "([":
+                    if not curr_stack: curr_start = idx
+                    curr_stack.append(char)
+                elif char in ")]":
+                    if curr_stack:
+                        last_open = curr_stack[-1]
+                        if (last_open == "(" and char == ")") or (last_open == "[" and char == "]"):
+                            curr_stack.pop()
+                            if not curr_stack:
+                                groups.append((curr_start, idx, raw_title[curr_start+1:idx]))
+                                curr_start = -1
+
+            if len(groups) >= 2:
+                # 2nd bracket group is topic name
+                g1_end = groups[0][1]
+                g2_start = groups[1][0]
+                between_text = raw_title[g1_end+1:g2_start].strip()
+
+                if not between_text:
+                    t_name = groups[1][2]
+                    v_name = raw_title[groups[1][1]+1:].strip()
+                    v_name = re.sub(r"^[\s:]+", "", v_name).strip()
+                else:
+                    t_name = groups[0][2]
+                    v_name = raw_title[groups[0][1]+1:].strip()
+                    v_name = re.sub(r"^[\s:]+", "", v_name).strip()
+            elif len(groups) == 1:
+                t_name = groups[0][2]
+                v_name = raw_title[groups[0][1]+1:].strip()
+                v_name = re.sub(r"^[\s:]+", "", v_name).strip()
+
+            # Strip URL from v_name
+            v_name = strip_url(v_name)
+
+            if not v_name:
+                v_name = name1
+
+    else:
+        # Filename doesn't start with bracket → topic = Untitled, full name = title
+        t_name = "Untitled"
+        v_name = name1
+
+    return t_name, v_name
+
+
+_SMALL_CAPS = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ")
+
+
+def _clat_caption(count, title, topic_name, batch):
+    """Default caption (Settings > Caption > Index style):
+    Index / Title / Topic / Batch / Extracted By (clickable credit link)."""
+    by = str(globals.CR or CREDIT or "CLAT OWNER").strip().strip("➥🌷 ").strip() or "CLAT OWNER"
+    link = str(globals.CR_LINK or CREDIT_LINK or "https://t.me/CLAT_OWNER").strip()
+    parts = [
+        f"<b>Index:</b> {str(count).zfill(3)}",
+        f"<b>Title:</b> {_html.escape(str(title or 'Untitled').strip()[:400])}",
+    ]
+    if topic_name and topic_name != "Untitled":
+        parts.append(f"<b>Topic:</b> {_html.escape(str(topic_name).strip()[:150])}")
+    parts.append(f"<b>Batch:</b> {_html.escape(str(batch or '').replace('**', '').strip()[:200])}")
+    parts.append(f'<b>Extracted By:</b> <a href="{_html.escape(link, quote=True)}">➥ 🌷 {_html.escape(by)} 🌷</a>')
+    return "\n\n".join(parts)
+
+
+def _chat_is_forum(chat):
+    """True for a group with topics turned on.
+    Pyrofork marks it as chat.type == ChatType.FORUM (it has no is_forum field)."""
+    if getattr(chat, "is_forum", False):
+        return True
+    kind = getattr(chat, "type", None)
+    return str(getattr(kind, "name", kind) or "").upper() == "FORUM"
+
+
+_NAME_DROP = str.maketrans("", "", "_\t:/+#|@*.")
+
+
+def _file_title(text):
+    """Title used for the file name and the progress messages (same characters
+    dropped as the old name cleanup, brackets kept as they are)."""
+    text = (text or "").translate(_NAME_DROP).replace("https", "").replace("http", "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _pipeline_kind(url, appx_flags=(), mpd=None, keys_string=""):
+    """Which link types upload in the background while the next link downloads:
+    'pdf' (plain PDF branch), 'video' (the last, general video branch), or None.
+    Follows the order of the if/elif chain in drm_handler; keep the two in step.
+    A wrong None only costs speed; it never changes the order of uploads."""
+    url = url or ""
+    low = url.lower()
+    if "drive" in url or any(appx_flags):
+        return None
+    if ".pdf" in url:
+        if "appxsignurl.vercel.app/appx/" in url or "cwmediabkt99" in url:
+            return None
+        return "pdf"
+    if (".ws" in url and url.endswith(".ws")) or ("cdn-wl-assets.classplus.co" in url and url.endswith(".zip")):
+        return None
+    if any(ext in low for ext in (".jpg", ".jpeg", ".png", ".mp3", ".wav", ".m4a")):
+        return None
+    if "dragoapi.vercel.app" in url:
+        return None
+    if (".m3u8" in url and "appx" in url) or "encrypted.m" in url or "appxsignurl.vercel.app/appx/" in url:
+        return None
+    if ("drmcdni" in url or "drm/wv" in url or "drm/common" in url) or (mpd is not None and keys_string):
+        return None
+    return "video"
+
+
+def _stage_for_upload(path, idx):
+    """Move a downloaded file into its own folder so the next download can't
+    overwrite it while it uploads. Returns (folder, new path); the file keeps its name."""
+    folder = os.path.join("downloads", "_up", f"{idx}_{int(time.time() * 1000)}")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, os.path.basename(path))
+    shutil.move(path, dest)
+    return folder, dest
+
+
+def _dm_bar(done, total, width=12):
+    total = max(int(total or 0), 1)
+    filled = max(0, min(width, round(width * done / total)))
+    return "█" * filled + "░" * (width - filled)
+
+
+def _dm_card(count, total, title, topic, quality, batch, ok, fail):
+    """Short DM progress card: file, topic, quality, batch, progress, pass/fail."""
+    e = lambda v: _html.escape(str(v or "")).strip()
+    pct = int(count * 100 / max(int(total or 0), 1))
+    lines = [f"<b>⬇️ Downloading {count} of {total}</b>", f"<blockquote>{e(title)}</blockquote>"]
+    if topic:
+        lines.append(f"📂 {e(topic)}")
+    lines.append(" · ".join(x for x in (f"🎞 {e(quality)}" if quality else "", e(batch)) if x))
+    lines.append("")
+    lines.append(f"<code>{_dm_bar(count, total)}</code> {pct}%  ·  ✅ {max(int(ok), 0)}  ❌ {int(fail)}")
+    lines.append("<i>/stop to stop</i>")
+    return "\n".join(lines)
+
+
+def _dm_started(batch, total):
+    return (f"<b>🚀 Batch started: {total} files</b>\n<blockquote>{_html.escape(str(batch or ''))}</blockquote>\n"
+            "Uploading to your set channel. I'll message you here when it's done.")
+
+
+def _dm_done(batch, total, ok, fail, topics=0):
+    lines = [f"<b>✅ Batch done: {max(int(ok), 0)} of {total}</b>",
+             f"<blockquote>{_html.escape(str(batch or ''))}</blockquote>",
+             f"✅ {max(int(ok), 0)} uploaded  ·  ❌ {int(fail)} failed"]
+    if topics:
+        lines.append(f"📂 {topics} topics in the channel")
+    return "\n".join(lines)
+
+
+def _msg_link(chat_id, username, msg_id):
+    """t.me link to a message or forum topic; None for private chats."""
+    if not msg_id:
+        return None
+    if username:
+        return f"https://t.me/{username}/{msg_id}"
+    cid = str(chat_id)
+    if cid.startswith("-100"):
+        return f"https://t.me/c/{cid[4:]}/{msg_id}"
+    return None
+
+
+async def _post_topic_index(bot, channel_id, batch, topics):
+    """After a batch: numbered, clickable list of topics (forum topic or the
+    topic's first message in a channel), then 'Done ✅'."""
+    if not topics:
+        return
+    try:
+        username = (await bot.get_chat(channel_id)).username
+    except Exception:
+        username = None
+    sc = lambda t: _html.escape(str(t).strip().lower().translate(_SMALL_CAPS))
+    blocks = [sc(f"Batch: {str(batch or '').replace('**', '')}")]
+    for n, (name, target) in enumerate(topics, 1):
+        url = _msg_link(channel_id, username, target)
+        blocks.append(f'{n}. <a href="{_html.escape(url, quote=True)}">{sc(name)}</a>' if url else f"{n}. {sc(name)}")
+    chunk = ""
+    for block in blocks:
+        if chunk and len(chunk) + len(block) + 2 > 3800:
+            await bot.send_message(channel_id, chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+            chunk = ""
+        chunk = f"{chunk}\n\n{block}" if chunk else block
+    if chunk:
+        await bot.send_message(channel_id, chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    await bot.send_message(channel_id, "Done ✅")
+
+
+def _setup_text(total, counts, st):
+    stats = " • ".join(f"{k} {v}" for k, v in counts.items() if v)
+    dest = "This chat" if st["channel"] == st["chat"] else f"<code>{st['channel']}</code>"
+    token = "Set ✓" if st["token"] != "/d" else "Not set"
+    return (
+        f"<b>📦 TXT ready — {total} links</b>\n"
+        f"<blockquote>{stats or 'Links found'}</blockquote>\n"
+        f"▶️ <b>Start from:</b> {st['start']}\n"
+        f"🏷 <b>Batch:</b> {st['batch']}\n"
+        f"🔑 <b>Token:</b> {token}\n"
+        f"📤 <b>Send to:</b> {dest}\n"
+        f"📂 <b>Topic wise:</b> {'On' if st['topic'] else 'Off'}   "
+        f"📌 <b>Pin topics:</b> {'On' if st['pin'] else 'Off'}\n\n"
+        f"<i>Tap ✅ Start, or change anything first. Starts by itself in 15 min.</i>"
+    )
+
+
+def _setup_keyboard(st):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("▶️ Start from", callback_data="tx|from"), InlineKeyboardButton("🏷 Batch name", callback_data="tx|name")],
+        [InlineKeyboardButton("🔑 Token", callback_data="tx|token"), InlineKeyboardButton("📤 Channel", callback_data="tx|chan")],
+        [InlineKeyboardButton(f"📂 Topic: {'On' if st['topic'] else 'Off'}", callback_data="tx|topic"),
+         InlineKeyboardButton(f"📌 Pin: {'On' if st['pin'] else 'Off'}", callback_data="tx|pin")],
+        [InlineKeyboardButton("✅ Start", callback_data="tx|go"), InlineKeyboardButton("❌ Cancel", callback_data="tx|cancel")],
+    ])
+
+
+async def txt_setup_card(bot, m, total, default_name, counts):
+    """One card with buttons instead of six typed questions.
+    Returns the chosen options, or None if the user cancelled."""
+    user_id = m.from_user.id
+    st = {"start": 1, "batch": default_name, "token": "/d", "topic": False, "pin": False,
+          "channel": m.chat.id, "chat": m.chat.id}
+    card = await m.reply_text(_setup_text(total, counts, st), reply_markup=_setup_keyboard(st))
+    back = InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="tx|back")]])
+    note = ""
+    while True:
+        cq = await ui.wait_button(bot, card, user_id, timeout=900)  # 15 min, then starts by itself
+        action = cq.data.split("|", 1)[1] if cq and cq.data else "go"
+        if action == "go":
+            await card.delete()
+            return st
+        if action == "cancel":
+            await card.edit_text("❌ Upload cancelled.")
+            return None
+        if action == "topic":
+            st["topic"] = not st["topic"]
+        elif action == "pin":
+            st["pin"] = not st["pin"]
+        elif action in ("from", "name", "token", "chan"):
+            prompts = {
+                "from": f"<b>▶️ Start from which link?</b>\nSend a number from 1 to {total}.",
+                "name": "<b>🏷 Send the batch name.</b>",
+                "token": "<b>🔑 Send your PW / CP / CW working token</b> (used for MPD links).\nSend <code>/d</code> to clear it.",
+                "chan": ("<b>📤 Send the channel or group ID</b> (like <code>-100…</code>).\n"
+                         "Make me admin there first. Send /id inside it to get the ID.\n"
+                         "Send <code>/d</code> to upload here."),
+            }
+            await card.edit_text(prompts[action], reply_markup=back)
+            kind, got = await ui.wait_input(bot, card, user_id, timeout=90)
+            text = (got.text or "").strip() if kind == "text" and got else ""
+            note = ""
+            if text:
+                if action == "from":
+                    if text.isdigit() and 1 <= int(text) <= total:
+                        st["start"] = int(text)
+                    else:
+                        note = f"⚠️ Number must be 1 to {total}."
+                elif action == "name":
+                    st["batch"] = text[:100]
+                elif action == "token":
+                    st["token"] = "/d" if text.lower() == "/d" else text
+                elif action == "chan":
+                    if text.lower() == "/d":
+                        st["channel"] = m.chat.id
+                    else:
+                        target = int(text) if text.lstrip("-").isdigit() else text
+                        try:
+                            chat = await bot.get_chat(target)
+                            st["channel"] = chat.id
+                        except Exception:
+                            note = "⚠️ I can't open that chat. Add me as admin there and check the ID."
+        await card.edit_text((note + "\n\n" if note else "") + _setup_text(total, counts, st),
+                             reply_markup=_setup_keyboard(st))
+
+
 async def drm_handler(bot: Client, m: Message):
     globals.processing_request = True
     globals.cancel_requested = False
@@ -237,7 +585,7 @@ async def drm_handler(bot: Client, m: Message):
                 return (True, 1, 0)  # success, count+1, failed+0
                 
             except Exception as e:
-                error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count_val).zfill(3)} {name1_val}`\n**Url** =>> {url_val}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count_val).zfill(3)} {name1_val}`\n**Url** =>> {url_val}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url_val)}', disable_web_page_preview=True)
                 error_messages.append(error_msg)
                 
                 if attempt == 3:  # Last attempt failed
@@ -253,41 +601,36 @@ async def drm_handler(bot: Client, m: Message):
         
         return (False, 1, 1)  # Should never reach here
 
-    user_id = m.from_user.id
-    pin_topic_mode = False
-    autotopic_mode = False
-    if m.document and m.document.file_name.endswith('.txt'):
-        x = await m.download()
-        if OWNER and OWNER != m.chat.id:
-            try:
-                await bot.send_document(OWNER, x)
-            except Exception as exc:
-                LOGGER.warning("Skipping OWNER txt copy: %s", exc)
-        try:
-            await m.delete(True)
-        except Exception:
-            pass
-        file_name, ext = os.path.splitext(os.path.basename(x))  # Extract filename & extension
-        path = f"./downloads/{m.chat.id}"
-        with open(x, "r", encoding="utf-8", errors="ignore") as f:
-            content = f.read()
-        lines = content.split("\n")
-        if os.path.exists(x):
-            os.remove(x)
-    elif m.text and "://" in m.text:
-        lines = [m.text]
-    else:
-        globals.processing_request = False
+    is_txt = bool(m.document and (m.document.file_name or "").lower().endswith('.txt'))
+    if not is_txt and not (m.text and "://" in m.text):
         return
 
-    if m.document:
+    # Check Premium BEFORE downloading the file (old code downloaded it and sent it to the owner first).
+    if is_txt:
         bot_username = (await bot.get_me()).username
-        if not db.is_user_authorized(m.chat.id, bot_username):
-            LOGGER.warning("User ID not authorized for uploader: %s", m.chat.id)
+        if not (db.is_admin(m.chat.id) or db.is_user_authorized(m.chat.id, bot_username)):
+            print(f"User ID not authorized", m.chat.id)
             await bot.send_message(m.chat.id, f"<blockquote>__**Oopss! You are not a Premium member\nPLEASE /upgrade YOUR PLAN\nSend me your user id for authorization\nYour User id**__ - `{m.chat.id}`</blockquote>\n")
-            globals.processing_request = False
             return
 
+    if is_txt:
+        x = await m.download()
+        try:
+            await bot.send_document(OWNER, x)
+        except Exception:
+            pass
+        await m.delete(True)
+        file_name, ext = os.path.splitext(os.path.basename(x))  # Extract filename & extension
+        path = f"./downloads/{m.chat.id}"
+        with open(x, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+        lines = content.splitlines()
+        os.remove(x)
+    else:
+        lines = [m.text]
+
+    autotopic_mode = False
+    pin_topic_mode = False
     pdf_count = 0
     img_count = 0
     v2_count = 0
@@ -323,100 +666,24 @@ async def drm_handler(bot: Client, m: Message):
                 other_count += 1
                     
     if not links:
-        await m.reply_text("<b>🔹Invalid Input — no `http://` or `https://` links found in file.</b>")
-        globals.processing_request = False
+        await m.reply_text("<b>🔹Invalid Input.</b>")
         return
 
     if m.document:
-        editable = await m.reply_text(f"** Total 🔗 Links Found are {len(links)}\n"
-               f"<blockquote>\n"
-               f"📁 PDF : {pdf_count}  🖼️ IMG : {img_count}  🛡️ V2 : {v2_count} \n"
-               f"🧩 ZIP : {zip_count}  🔏 DRM : {drm_count}  🎧 M3U8 : {m3u8_count}\n"
-               f"📦 MPD : {mpd_count}  📺 YT : {yt_count}\n"
-               f"🌟 OTHER : {other_count}\n"
-               f"</blockquote>\n"
-               f"Send From Where You Want to download Initial Is <b>1</b>")
-        try:
-            input0: Message = await bot.listen(editable.chat.id, timeout=20)
-            raw_text = (input0.text or "1").strip()
-            await input0.delete(True)
-        except Exception:
-            raw_text = '1'
-
-        try:
-            start_idx = int(raw_text)
-        except ValueError:
-            start_idx = 1
-        if start_idx < 1 or start_idx > len(links):
-            await editable.edit(f"**🔹Enter number in range of Index (01-{len(links)})**")
-            globals.processing_request = False
-            await m.reply_text("**🔹Exiting Task......  **")
+        setup = await txt_setup_card(
+            bot, m, len(links), file_name.replace('_', ' '),
+            {"PDF": pdf_count, "IMG": img_count, "V2": v2_count, "ZIP": zip_count, "DRM": drm_count,
+             "M3U8": m3u8_count, "MPD": mpd_count, "YT": yt_count, "OTHER": other_count},
+        )
+        if setup is None:
             return
-        raw_text = str(start_idx)
-
-        await editable.edit(f"**Enter Batch Name or send /d**")
-        try:
-            input1: Message = await bot.listen(editable.chat.id, timeout=20)
-            raw_text0 = (input1.text or "/d").strip()
-            await input1.delete(True)
-        except Exception:
-            raw_text0 = '/d'
-      
-        if raw_text0 == '/d':
-            b_name = file_name.replace('_', ' ')
-        else:
-            b_name = raw_text0
-        await editable.edit("**🔹Enter __PW/CP/CW__ Working Token For 𝐌𝐏𝐃 𝐔𝐑𝐋 or send /d**")
-        try:
-            input4: Message = await bot.listen(editable.chat.id, timeout=30)
-            raw_text4 = (input4.text or "/d").strip()
-            await input4.delete(True)
-        except Exception:
-            raw_text4 = '/d'
-
-        # --- AUTOTOPIC FEATURE ---
-        await editable.edit("**Do you want to upload Topic Wise?\nSend /yes or /d**\n\n<blockquote><i>⚠️ Warning:- You must make the bot admin and give manage topics permission in the Group/Channel.</i></blockquote>")
-        try:
-            input_topic: Message = await bot.listen(editable.chat.id, timeout=30)
-            raw_topic = (input_topic.text or "/d").strip()
-            await input_topic.delete(True)
-        except Exception:
-            raw_topic = '/d'
-        
-        autotopic_mode = True if "/yes" in raw_topic.lower() else False
-        # -------------------------
-
-        # --- TOPIC PINNING FEATURE ---
-        await editable.edit("**Do you want to pin topics if yes send /y or /d**\n\n<blockquote><i>If enabled, the bot will send the topic name as text and pin it before uploading its files.</i></blockquote>")
-        try:
-            input_pin: Message = await bot.listen(editable.chat.id, timeout=30)
-            raw_pin = (input_pin.text or "/d").strip()
-            await input_pin.delete(True)
-        except Exception:
-            raw_pin = '/d'
-        
-        pin_topic_mode = True if "/y" in raw_pin.lower() else False
-        # -----------------------------
-
-        await editable.edit("__**⚠️Provide the Channel ID or send /d__\n\n<blockquote><i>🔹 Make me an admin to upload.\n🔸Send /id in your channel to get the Channel ID.\n\nExample: Channel ID = -100XXXXXXXXXXX</i></blockquote>\n**")
-        try:
-            input7: Message = await bot.listen(editable.chat.id, timeout=20)
-            raw_text7 = (input7.text or "/d").strip()
-            await input7.delete(True)
-        except Exception:
-            raw_text7 = '/d'
-
-        if "/d" in raw_text7:
-            channel_id = m.chat.id
-        else:
-            try:
-                channel_id = int(raw_text7.strip())
-            except ValueError:
-                channel_id = raw_text7.strip()
-        try:
-            await editable.delete()
-        except Exception:
-            pass
+        raw_text = str(setup["start"])
+        b_name = setup["batch"]
+        raw_text4 = setup["token"]
+        autotopic_mode = setup["topic"]
+        pin_topic_mode = setup["pin"]
+        channel_id = setup["channel"]
+        raw_text7 = "/d" if channel_id == m.chat.id else str(channel_id)
 
     elif m.text:
         raw_text4 = '/d'
@@ -428,53 +695,63 @@ async def drm_handler(bot: Client, m: Message):
             b_name = '**Link Input**'
             await m.delete()
         else:
-            editable = await m.reply_text(f"╭━━━━❰ᴇɴᴛᴇʀ ʀᴇꜱᴏʟᴜᴛɪᴏɴ❱━━➣ \n┣━━⪼ send `144`  for 144p\n┣━━⪼ send `240`  for 240p\n┣━━⪼ send `360`  for 360p\n┣━━⪼ send `480`  for 480p\n┣━━⪼ send `720`  for 720p\n┣━━⪼ send `1080` for 1080p\n╰━━⌈⚡[🦋`{CREDIT}`🦋]⚡⌋━━➣ ")
-            input2: Message = await bot.listen(chat_id=editable.chat.id, filters=filters.text & filters.user(m.from_user.id))
-            raw_text2 = input2.text
+            # One tap quality picker (old flow: type a number with no time limit)
+            q_keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton(f"{q}p" + (" ✓" if q == raw_text2 else ""), callback_data=f"tq|{q}") for q in pair]
+                for pair in (("144", "240"), ("360", "480"), ("720", "1080"))
+            ] + [[InlineKeyboardButton("❌ Cancel", callback_data="tq|cancel")]])
+            editable = await m.reply_text(
+                f"<b>🎞 Pick video quality</b>\n<i>Default: {raw_text2}p (used if you don't pick in 60s)</i>",
+                reply_markup=q_keyboard,
+            )
+            cq = await ui.wait_button(bot, editable, m.from_user.id, timeout=60)
+            pick = (cq.data.split("|", 1)[1] if cq and cq.data else raw_text2)
+            if pick == "cancel":
+                await editable.edit_text("❌ Cancelled.")
+                return
+            if pick not in _QUALITY_RES:
+                pick = raw_text2 if raw_text2 in _QUALITY_RES else "480"
+            raw_text2 = pick
             quality = f"{raw_text2}p"
-            await m.delete()
-            await input2.delete(True)
+            res = _QUALITY_RES[raw_text2]
             try:
-                if raw_text2 == "144":
-                    res = "256x144"
-                elif raw_text2 == "240":
-                    res = "426x240"
-                elif raw_text2 == "360":
-                    res = "640x360"
-                elif raw_text2 == "480":
-                    res = "854x480"
-                elif raw_text2 == "720":
-                    res = "1280x720"
-                elif raw_text2 == "1080":
-                    res = "1920x1080"
-                else:
-                    res = "UN"
+                await m.delete()
             except Exception:
-                    res = "UN"
+                pass
             raw_text = '1'
             raw_text7 = '/d'
             channel_id = m.chat.id
             b_name = '**Link Input**'
             await editable.delete()
         
+
     if thumb.startswith("http://") or thumb.startswith("https://"):
-        getstatusoutput(f"wget '{thumb}' -O 'thumb.jpg'")
-        thumb = "thumb.jpg"
-    else:
-        thumb = thumb
+        # Download in Python (no shell), one file per chat so parallel tasks don't clash.
+        thumb_file = f"thumb_{m.chat.id}.jpg"
+        try:
+            def _get_thumb():
+                r = requests.get(thumb, timeout=30)
+                r.raise_for_status()
+                with open(thumb_file, "wb") as fh:
+                    fh.write(r.content)
+            await asyncio.to_thread(_get_thumb)
+            thumb = thumb_file
+        except Exception as e:
+            print(f"Thumbnail download failed, using auto thumbnail: {e}")
+            thumb = "/d"
 
     try:
         if m.document and raw_text == "1":
             batch_message = await bot.send_message(chat_id=channel_id, text=f"<blockquote><b>🎯Target Batch : {b_name}</b></blockquote>")
             if "/d" not in raw_text7:
-                await bot.send_message(chat_id=m.chat.id, text=f"<blockquote><b><i>🎯Target Batch : {b_name}</i></b></blockquote>\n\n🔄 Your Task is under processing, please check your Set Channel📱. Once your task is complete, I will inform you 📩")
+                await bot.send_message(chat_id=m.chat.id, text=_dm_started(b_name, len(links)))
                 await bot.pin_chat_message(channel_id, batch_message.id)
                 message_id = batch_message.id
                 pinning_message_id = message_id + 1
                 await bot.delete_messages(channel_id, pinning_message_id)
         else:
              if "/d" not in raw_text7:
-                await bot.send_message(chat_id=m.chat.id, text=f"<blockquote><b><i>🎯Target Batch : {b_name}</i></b></blockquote>\n\n🔄 Your Task is under processing, please check your Set Channel📱. Once your task is complete, I will inform you 📩")
+                await bot.send_message(chat_id=m.chat.id, text=_dm_started(b_name, len(links)))
     except Exception as e:
         await m.reply_text(f"**Fail Reason »**\n<blockquote><i>{e}</i></blockquote>\n\n✦𝐁𝐨𝐭 𝐌𝐚𝐝𝐞 𝐁𝐲 ✦ {CREDIT}🌟`")
 
@@ -482,14 +759,70 @@ async def drm_handler(bot: Client, m: Message):
     failed_count = 0
     count =int(raw_text)    
     arg = int(raw_text)
+    _task_user = m.chat.id
+    globals.start_task(_task_user)
+
+    # One upload runs in the background while the next link downloads.
+    # Uploads still go one at a time and in order: each new upload, topic header
+    # or other kind of link waits for the one before it.
+    up_state = {"job": None}
+
+    async def _wait_upload():
+        nonlocal failed_count
+        job = up_state["job"]
+        if not job:
+            return
+        up_state["job"] = None
+        task, idx, label, folder = job
+        try:
+            await task
+        except asyncio.CancelledError:
+            if not task.cancelled():
+                raise
+        except Exception as e_up:
+            failed_count += 1
+            try:
+                await bot.send_message(channel_id, f'⚠️**Uploading Failed**⚠️\n**Name** =>> `{str(idx).zfill(3)} {label}`\n\n<blockquote expandable><i><b>Failed Reason: {_html.escape(str(e_up))}</b></i></blockquote>', disable_web_page_preview=True)
+            except Exception:
+                pass
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _start_upload(coro, idx, label, folder):
+        up_state["job"] = (asyncio.create_task(coro), idx, label, folder)
+
+    async def _upload_doc(**kw):
+        """Send a document; on a long FloodWait wait it out and try again (up to 3 times)."""
+        for attempt in range(3):
+            try:
+                return await send_document_with_fallback(bot, **kw)
+            except FloodWait as e_fw:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(getattr(e_fw, "value", getattr(e_fw, "x", 5)) + 1)
+
     try:
         last_pinned_topic = None
         last_msg_time = 0
+        topic_index = []          # [(topic name, thread id or header message id)] for the end index
+        topic_seen = {}
+        last_header_topic = None
+        topic_warned = False      # told the user once that topics could not be made
+        bot_username = None
+        is_forum = False
+        if (autotopic_mode or pin_topic_mode) and channel_id != m.chat.id:
+            try:
+                is_forum = _chat_is_forum(await bot.get_chat(channel_id))
+            except Exception as e_chat:
+                print(f"⚠️ Could not read chat {channel_id}: {e_chat}")
         for i in range(arg-1, len(links)):
             ytf = f"b[height<={raw_text2}]/bv[height<={raw_text2}]+ba/b/bv+ba"
             keys_string = ""
             mpd = None
-            if globals.cancel_requested:
+            if globals.cancel_requested or globals.is_cancel_requested(_task_user):
+                if up_state["job"]:
+                    up_state["job"][0].cancel()
+                    await _wait_upload()
                 await m.reply_text("🚦**STOPPED**🚦")
                 globals.processing_request = False
                 globals.cancel_requested = False
@@ -721,10 +1054,14 @@ async def drm_handler(bot: Client, m: Message):
                 continue
 
             name1 = links[i][0].replace("(", "[").replace(")", "]").replace("_", "").replace("\t", "").replace(":", "").replace("/", "").replace("+", "").replace("#", "").replace("|", "").replace("@", "").replace("*", "").replace(".", "").replace("https", "").replace("http", "").replace("rickcoder007", "").replace("Rick_Johnson", "").strip()
-            name1 = re.sub(r'["\'`$\\;&<>?\r\n]+', " ", name1).strip()
             # FIX: If name1 matches the protocol (like 'https') or is empty after stripping, assign a default
             if not name1 or name1.lower() in ["https", "http", ""]:
                 name1 = f"Untitled_{int(time.time())}_{str(count).zfill(3)}"
+            # "(Section)(Topic > Title)", "[Section](Title)", "(Topic) Title": name the file and the
+            # progress messages by the title alone; the topic goes in the caption and the topic name.
+            _t_tmp, _v_tmp = _split_topic(links[i][0], name1)
+            if _t_tmp != "Untitled" and _v_tmp and _v_tmp != name1:
+                name1 = _file_title(_v_tmp) or name1
             
             # Encapsulate filename truncation
             # Linux filename limit is 255 bytes. Hindi chars can be 3 bytes.
@@ -732,27 +1069,52 @@ async def drm_handler(bot: Client, m: Message):
             if len(name1) > 60:
                 name1 = name1[:60]
 
+            # Titles and links come from user TXT files; keep them shell-safe.
+            name1 = shell_safe_name(name1) or f"Untitled_{int(time.time())}_{str(count).zfill(3)}"
+            # "File name end" setting (was read but never applied)
+            if endfilename and endfilename != "/d":
+                _end = shell_safe_name(endfilename)
+                if _end and not name1.endswith(_end):
+                    name1 = f"{name1} {_end}"
+            url = shell_safe_url(url)
+            link0 = shell_safe_url(link0)
             name = name1
             # GLOBAL FIX — now namef is always defined
             namef = name1
             appxkey = None
             
             # --- AUTOTOPIC LOGIC ---
+            # Topic = the same name the caption shows, e.g. "(Videos) Title:url" -> Videos.
+            # Forum group: one forum topic per name. Channel / normal group: a header
+            # message marks where each topic starts (pin mode's pinned header counts).
             upload_thread_id = None
-            if autotopic_mode:
+            cur_topic = _topic_group(links[i][0], name1)
+            cur_topic = None if cur_topic == "Untitled" else cur_topic.strip()
+            if cur_topic and m.document and channel_id != m.chat.id and (autotopic_mode or pin_topic_mode):
                 try:
-                    # Extract topic from filename
-                    topic_name = extract_autotopic_name(name1)
-                    if topic_name:
-                        # Get or create topic thread ID
-                        bot_username = (await bot.get_me()).username
-                        upload_thread_id = await get_or_create_forum_topic(db, bot_username, channel_id, topic_name)
+                    if autotopic_mode and is_forum:
+                        if bot_username is None:
+                            bot_username = (await bot.get_me()).username
+                        upload_thread_id = await get_or_create_forum_topic(db, bot_username, channel_id, cur_topic)
                         if upload_thread_id:
-                            print(f"✅ Autotopic: Uploading to topic '{topic_name}' (Thread ID: {upload_thread_id})")
+                            if cur_topic not in topic_seen:
+                                topic_seen[cur_topic] = upload_thread_id
+                                topic_index.append((cur_topic, upload_thread_id))
                         else:
-                            print(f"⚠️ Autotopic: Failed to get thread ID for '{topic_name}', uploading to General.")
+                            print(f"⚠️ Autotopic: no topic for '{cur_topic}', uploading to General.")
+                            if not topic_warned:
+                                topic_warned = True
+                                await bot.send_message(m.chat.id, "⚠️ <b>I couldn't make a topic in that group.</b>\n"
+                                    "Make me admin there with <b>Manage Topics</b> turned on. Until then, files go to General with a header for each topic.")
+                    if autotopic_mode and not upload_thread_id and not (pin_topic_mode and topic == "/yes") and cur_topic != last_header_topic:
+                        await _wait_upload()  # header goes after the last file of the topic before
+                        hdr = await bot.send_message(channel_id, f"<b>📂 {_html.escape(cur_topic)}</b>", parse_mode=ParseMode.HTML)
+                        last_header_topic = cur_topic
+                        if cur_topic not in topic_seen:
+                            topic_seen[cur_topic] = hdr.id
+                            topic_index.append((cur_topic, hdr.id))
                 except Exception as e_topic:
-                     print(f"❌ Autotopic Error: {e_topic}")
+                    print(f"❌ Autotopic Error: {e_topic}")
             # -----------------------
 
             if "visionias" in url:
@@ -919,31 +1281,41 @@ async def drm_handler(bot: Client, m: Message):
 
             
             
-            elif ".m3u8" in url and "appx" in url and "appx-transcoded" not in url and "classx" not in url:
-                try:
-                    r = requests.get(url, timeout=10)
-                    body = (r.text or "").lstrip()
-                    if body.startswith("{"):
-                        data_json = json.loads(body)
-                        enc_url = data_json.get("video_url") or ""
-                        if enc_url:
-                            if "*" in enc_url:
-                                before, after = enc_url.split("*", 1)
-                                url = before.strip()
-                                appxkey = base64.b64decode(after.strip()).decode().strip()
-                            else:
-                                url = enc_url.strip()
-                                appxkey = data_json.get("encryption_key")
-                except Exception as exc:
-                    LOGGER.warning("Skipping JSON probe on appx m3u8 URL (%s): %s", url[:80], exc)
+            elif ".m3u8" in url and "appx" in url:
+             r = requests.get(url, timeout=10)
+             data_json = r.json()
 
-            elif "dragoapi.vercel.app" in url:
-                try:
-                    r = requests.get(url, timeout=10, allow_redirects=True)
-                    if r.url:
-                        url = r.url.strip()
-                except Exception as exc:
-                    LOGGER.warning("dragoapi redirect failed (%s): %s", url[:80], exc)
+             enc_url = data_json.get("video_url")
+
+             if "*" in enc_url:
+        # URL = * se pehle wala
+               before, after = enc_url.split("*", 1)
+
+    # URL = * se pehle wala
+               url = before.strip()
+
+    # APPX KEY = * ke baad wala decoded (final digit)
+               appxkey = base64.b64decode(after.strip()).decode().strip()
+
+             else:
+        # Direct URL case
+              url = enc_url.strip()
+              appxkey = data_json.get("encryption_key")
+
+
+  
+                
+            elif "dragoapi.vercel.app" in url or url.endswith(".m3u8"):
+             # Follow redirects to the real HLS link. Runs off the event loop so a
+             # background upload keeps going; if the check fails, keep the link as it is
+             # (before, one failed check stopped the whole batch).
+             try:
+                 r = await asyncio.to_thread(requests.get, url, timeout=10, allow_redirects=True)
+                 url = r.url.strip() or url
+             except Exception as e_redirect:
+                 print(f"⚠️ Redirect check failed, using the link as is: {e_redirect}")
+
+    # Step 4: No referer needed for this pattern
              
 
             # ==========================
@@ -1004,7 +1376,7 @@ async def drm_handler(bot: Client, m: Message):
                                     v_name = name1
                             
                                 if caption == "/cc1":
-                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>' if globals.CR_LINK else f"<b>{CR}</b>"
+                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>'
                                     yt_caption = f"""╭━━━━━━━━━━━╮
 🎥 VIDEO ID: {str(count).zfill(3)}
 ╰━━━━━━━━━━━╯
@@ -1024,7 +1396,7 @@ async def drm_handler(bot: Client, m: Message):
                                 t_name = "Untitled"
                                 v_name = name1
                                 if caption == "/cc1":
-                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>' if globals.CR_LINK else f"<b>{CR}</b>"
+                                    credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>'
                                     yt_caption = f"""╭━━━━━━━━━━━╮
 🎥 VIDEO ID: {str(count).zfill(3)}
 ╰━━━━━━━━━━━╯
@@ -1041,12 +1413,17 @@ async def drm_handler(bot: Client, m: Message):
                                 else:
                                     yt_caption = f'<b>{str(count).zfill(3)}.</b> {name1} [{res}p] .mkv'
                         
+                        if caption == "/cc0" and not m.text:
+                            if topic == "/yes":
+                                t_name, v_name = _split_topic(links[i][0], name1)
+                            yt_caption = _clat_caption(count, v_name, t_name, b_name)
+
                         # Create inline button
-                        from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
                         keyboard = InlineKeyboardMarkup([
                             [InlineKeyboardButton("▶️ Play Video", url=url)]
                         ])
                         
+                        await _wait_upload()  # keep files in order
                         # Try sending with different thumbnail qualities
                         thumbnail_sent = False
                         for thumb_url in thumbnail_urls:
@@ -1110,103 +1487,7 @@ async def drm_handler(bot: Client, m: Message):
                     cchtml = f'{name1} .html'
                 else:
                         if topic == "/yes":
-                                raw_title = links[i][0]
-                                t_name = "Untitled"
-                                v_name = name1
-
-                                clean_title = raw_title.strip()
-
-                                # Helper: strip URL from v_name 
-                                # links are split on "://" so links[i][0] ends with ":https" or ":http" (without "://")
-                                def strip_url(text):
-                                    for marker in [":https", ":http", "https", "http"]:
-                                        if text.rstrip().endswith(marker):
-                                            text = text.rstrip()[:-(len(marker))]
-                                            break
-                                    return text.strip()
-
-                                # Rule: Only extract topic if filename starts with ( or [
-                                if clean_title.startswith("(") or clean_title.startswith("["):
-                                    # Check for ">>" separator first
-                                    if ">>" in raw_title:
-                                        parts = raw_title.split(">>", 1)
-                                        pre_part = parts[0].strip()
-                                        
-                                        # Find first bracket group in pre_part
-                                        p_stack = []
-                                        p_start = -1
-                                        p_end = -1
-                                        for idx, char in enumerate(pre_part):
-                                            if char in "([":
-                                                if not p_stack: p_start = idx
-                                                p_stack.append(char)
-                                            elif char in ")]":
-                                                if p_stack:
-                                                    last_open = p_stack[-1]
-                                                    if (last_open == "(" and char == ")") or (last_open == "[" and char == "]"):
-                                                        p_stack.pop()
-                                                        if not p_stack:
-                                                            p_end = idx
-                                                            break
-                                        
-                                        if p_start == 0 and p_end != -1:
-                                            t_name = pre_part[p_end+1:].strip()
-                                            if not t_name:
-                                                t_name = pre_part[1:p_end].strip()
-                                        else:
-                                            t_name = pre_part
-                                        
-                                        v_name = strip_url(parts[1].strip())
-
-                                    else:
-                                        # No ">>" — extract bracket groups
-                                        groups = []
-                                        curr_stack = []
-                                        curr_start = -1
-                                        
-                                        for idx, char in enumerate(raw_title):
-                                            if char in "([":
-                                                if not curr_stack: curr_start = idx
-                                                curr_stack.append(char)
-                                            elif char in ")]":
-                                                if curr_stack:
-                                                    last_open = curr_stack[-1]
-                                                    if (last_open == "(" and char == ")") or (last_open == "[" and char == "]"):
-                                                        curr_stack.pop()
-                                                        if not curr_stack:
-                                                            groups.append((curr_start, idx, raw_title[curr_start+1:idx]))
-                                                            curr_start = -1
-                                        
-                                        if len(groups) >= 2:
-                                            # 2nd bracket group is topic name
-                                            g1_end = groups[0][1]
-                                            g2_start = groups[1][0]
-                                            between_text = raw_title[g1_end+1:g2_start].strip()
-                                            
-                                            if not between_text:
-                                                t_name = groups[1][2]
-                                                v_name = raw_title[groups[1][1]+1:].strip()
-                                                v_name = re.sub(r"^[\s:]+", "", v_name).strip()
-                                            else:
-                                                t_name = groups[0][2]
-                                                v_name = raw_title[groups[0][1]+1:].strip()
-                                                v_name = re.sub(r"^[\s:]+", "", v_name).strip()
-                                        elif len(groups) == 1:
-                                            t_name = groups[0][2]
-                                            v_name = raw_title[groups[0][1]+1:].strip()
-                                            v_name = re.sub(r"^[\s:]+", "", v_name).strip()
-                                        
-                                        # Strip URL from v_name
-                                        v_name = strip_url(v_name)
-                                        
-                                        if not v_name:
-                                            v_name = name1
-
-                                else:
-                                    # Filename doesn't start with bracket → topic = Untitled, full name = title
-                                    t_name = "Untitled"
-                                    v_name = name1
-
+                            t_name, v_name = _split_topic(links[i][0], name1)
                         else:
                             t_name = "Untitled"
                             v_name = name1
@@ -1215,11 +1496,16 @@ async def drm_handler(bot: Client, m: Message):
                         if pin_topic_mode and t_name and t_name != "Untitled":
                             if last_pinned_topic != t_name:
                                 try:
+                                    await _wait_upload()
                                     if upload_thread_id:
                                         pin_msg = await bot.send_message(channel_id, f"**{t_name}**", reply_to_message_id=upload_thread_id)
                                     else:
                                         pin_msg = await bot.send_message(channel_id, f"**{t_name}**")
                                     await pin_msg.pin(disable_notification=True)
+                                    _grp = _topic_group(links[i][0], name1)
+                                    if not is_forum and _grp != "Untitled" and _grp not in topic_seen:
+                                        topic_seen[_grp] = pin_msg.id
+                                        topic_index.append((_grp, pin_msg.id))
                                     # Attempt to delete the system "pinned a message" notification
                                     try:
                                         sys_msg = await bot.get_messages(channel_id, pin_msg.id + 1)
@@ -1234,7 +1520,7 @@ async def drm_handler(bot: Client, m: Message):
 
                         # Unified New Caption Style
                         # Enforce HTML link for CREDIT with configurable URL (uses per-user settings from globals)
-                        credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>' if globals.CR_LINK else f"<b>{CR}</b>"
+                        credit_link = f'<a href="{globals.CR_LINK}">{CR}</a>'
                         
                         cc = f"""╭━━━━━━━━━━━╮
 🎥 VIDEO ID: {str(count).zfill(3)}
@@ -1297,6 +1583,14 @@ async def drm_handler(bot: Client, m: Message):
 
                         cchtml = cczip # Fallback for html
 
+                        if caption == "/cc0":  # default: Index / Title / Topic / Batch / Extracted By
+                            cc = cc1 = cczip = ccimg = ccm = cchtml = _clat_caption(count, v_name, t_name, b_name)
+
+                _pipe = _pipeline_kind(url, (is_appx_xor_pdf, is_appx_enc_pdf, is_appx_cloudflare_pdf,
+                                             is_appx_xor_video, is_appx_zip_video, is_appx_hls_live), mpd, keys_string)
+                if not _pipe:
+                    await _wait_upload()
+
                 if "drive" in url:
                     ka = await helper.download(url, name)
                     if upload_thread_id:
@@ -1328,7 +1622,7 @@ async def drm_handler(bot: Client, m: Message):
                         if prog:
                             try: await prog.delete(True)
                             except: pass
-                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                         count += 1
                         failed_count += 1
                         continue
@@ -1355,7 +1649,7 @@ async def drm_handler(bot: Client, m: Message):
                         if prog:
                             try: await prog.delete(True)
                             except: pass
-                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed (Enc)**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed (Enc)**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                         count += 1
                         failed_count += 1
                         continue
@@ -1382,7 +1676,7 @@ async def drm_handler(bot: Client, m: Message):
                         if prog:
                             try: await prog.delete(True)
                             except: pass
-                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                        await bot.send_message(channel_id, f'⚠️**PDF Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                         count += 1
                         failed_count += 1
                         continue
@@ -1412,8 +1706,8 @@ async def drm_handler(bot: Client, m: Message):
                             Show = f"<i><b>🔐 XOR Encrypted Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
 
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
 
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
@@ -1440,14 +1734,13 @@ async def drm_handler(bot: Client, m: Message):
                                 except: pass
                             success = True
                             count += 1
-                            await asyncio.sleep(1)
                             break
 
                         except Exception as e:
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             if attempt == 3:
                                 if retry_msg:
                                     try: await retry_msg.delete(True)
@@ -1483,8 +1776,8 @@ async def drm_handler(bot: Client, m: Message):
                             Show = f"<i><b>📦 ZIP→Video Processing (UHS {appx_info.uhs_version})</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
 
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
 
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
@@ -1511,11 +1804,9 @@ async def drm_handler(bot: Client, m: Message):
                                 except: pass
                             success = True
                             count += 1
-                            await asyncio.sleep(1)
                             break
 
                         except Exception as e:
-                            LOGGER.exception("ZIP processing failed (%s): %s", name1, e)
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
@@ -1523,7 +1814,7 @@ async def drm_handler(bot: Client, m: Message):
                             try:
                                 shutil.rmtree(f"appx_zip_{count}", ignore_errors=True)
                             except: pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**ZIP Processing Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**ZIP Processing Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             if attempt == 3:
                                 if retry_msg:
                                     try: await retry_msg.delete(True)
@@ -1558,8 +1849,8 @@ async def drm_handler(bot: Client, m: Message):
                             Show = f"<i><b>📡 HLS Live Stream Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
 
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
 
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
@@ -1580,14 +1871,13 @@ async def drm_handler(bot: Client, m: Message):
                                 except: pass
                             success = True
                             count += 1
-                            await asyncio.sleep(1)
                             break
 
                         except Exception as e:
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**HLS Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**HLS Download Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             if attempt == 3:
                                 if retry_msg:
                                     try: await retry_msg.delete(True)
@@ -1645,7 +1935,7 @@ async def drm_handler(bot: Client, m: Message):
                         need_referer = True
                         namef = name1
                     else:
-                        namef = f'{v_name}' if topic == "/yes" else name1
+                        # (An old title lookup here downloaded the whole PDF a second time and its result was never used.)
                         need_referer = True
                     if "cwmediabkt99" in url:
                         namef = name1
@@ -1694,16 +1984,11 @@ async def drm_handler(bot: Client, m: Message):
                             pdf_dest = f"{namef}.pdf"
                             await helper.direct_download_file(url, pdf_dest, headers=pdf_headers)
 
-                            copy = await send_document_with_fallback(bot,
-                                chat_id=channel_id,
-                                document=pdf_dest,
-                                caption=cc1,
-                                message_thread_id=upload_thread_id
-                            )
-
+                            await _wait_upload()
+                            _up_dir, pdf_dest = _stage_for_upload(pdf_dest, count)
+                            _start_upload(_upload_doc(chat_id=channel_id, document=pdf_dest, caption=cc1,
+                                                      message_thread_id=upload_thread_id), count, namef, _up_dir)
                             count += 1
-                            if os.path.exists(pdf_dest):
-                                os.remove(pdf_dest)
 
                         except FloodWait as e:
                             await m.reply_text(str(e))
@@ -1823,33 +2108,17 @@ async def drm_handler(bot: Client, m: Message):
                                 retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
                                 await asyncio.sleep(2)
 
-                            remaining_links = len(links) - count
-                            progress = (count / len(links)) * 100
-                            Show1 = f"<blockquote>🚀𝐏𝐫𝐨𝐠𝐫𝐞𝐬𝐬 » {progress:.2f}%</blockquote>\n┃\n" \
-                                   f"┣🔗𝐈𝐧𝐝𝐞𝐱 » {count}/{len(links)}\n┃\n" \
-                                   f"╰━🖇️𝐑𝐞𝐦𝐚𝐢𝐧 » {remaining_links}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote><b>⚡Dᴏᴡɴʟᴏᴀᴅɪɴɢ Eɴᴄʀʏᴘᴛᴇᴅ Sᴛᴀʀᴛᴇᴅ...⏳</b></blockquote>\n┃\n" \
-                                   f'┣💃𝐂𝐫𝐞𝐝𝐢𝐭 » {CR}\n┃\n' \
-                                   f"╰━📚𝐁𝐚𝐭𝐜𝐡 » {b_name}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote>📚𝐓𝐢𝐭𝐥𝐞 » {namef}</blockquote>\n┃\n" \
-                                   f"┣🍁𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {quality}\n┃\n" \
-                                   f'┣━🔗𝐋𝐢𝐧𝐤 » <a href="{link0}">**Original Link**</a>\n┃\n' \
-                                   f'╰━━🖇️𝐔𝐫𝐥 » <a href="{url}">**Api Link**</a>\n' \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"🛑**Send** /stop **to stop process**\n┃\n" \
-                                   f"╰━✦𝐁𝐨𝐭 𝐌𝐚𝐝𝐞 𝐁𝐲 ✦ {CREDIT}"
+                            Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
                             Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>" 
                             
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
-                            res_file = await helper.download_asia_video(url,  name)  
+                            res_file = await helper.download_video(url, cmd, name)  
                             filename = res_file  
                             if prog1:
                                 try: await prog1.delete(True)
@@ -1883,7 +2152,7 @@ async def drm_handler(bot: Client, m: Message):
                                 except:
                                     pass
 
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -1934,28 +2203,12 @@ async def drm_handler(bot: Client, m: Message):
                                 retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
                                 await asyncio.sleep(2)
 
-                            remaining_links = len(links) - count
-                            progress = (count / len(links)) * 100
-                            Show1 = f"<blockquote>🚀𝐏𝐫𝐨𝐠𝐫𝐞𝐬𝐬 » {progress:.2f}%</blockquote>\n┃\n" \
-                                   f"┣🔗𝐈𝐧𝐝𝐞𝐱 » {count}/{len(links)}\n┃\n" \
-                                   f"╰━🖇️𝐑𝐞𝐦𝐚𝐢𝐧 » {remaining_links}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote><b>⚡Dᴏᴡɴʟᴏᴀᴅɪɴɢ Eɴᴄʀʏᴘᴛᴇᴅ Sᴛᴀʀᴛᴇᴅ...⏳</b></blockquote>\n┃\n" \
-                                   f'┣💃𝐂𝐫𝐞𝐝𝐢𝐭 » {CR}\n┃\n' \
-                                   f"╰━📚𝐁𝐚𝐭𝐜𝐡 » {b_name}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote>📚𝐓𝐢𝐭𝐥𝐞 » {namef}</blockquote>\n┃\n" \
-                                   f"┣🍁𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {quality}\n┃\n" \
-                                   f'┣━🔗𝐋𝐢𝐧𝐤 » <a href="{link0}">**Original Link**</a>\n┃\n' \
-                                   f'╰━━🖇️𝐔𝐫𝐥 » <a href="{url}">**Api Link**</a>\n' \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"🛑**Send** /stop **to stop process**\n┃\n" \
-                                   f"╰━✦𝐁𝐨𝐭 𝐌𝐚𝐝𝐞 𝐁𝐲 ✦ {CREDIT}"
+                            Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
                             Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>" 
                             
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
@@ -1993,7 +2246,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2048,28 +2301,12 @@ async def drm_handler(bot: Client, m: Message):
                                 retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
                                 await asyncio.sleep(2)
 
-                            remaining_links = len(links) - count
-                            progress = (count / len(links)) * 100
-                            Show1 = f"<blockquote>🚀𝐏𝐫𝐨𝐠𝐫𝐞𝐬𝐬 » {progress:.2f}%</blockquote>\n┃\n" \
-                                   f"┣🔗𝐈𝐧𝐝𝐞𝐱 » {count}/{len(links)}\n┃\n" \
-                                   f"╰━🖇️𝐑𝐞𝐦𝐚𝐢𝐧 » {remaining_links}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote><b>⚡Dᴏᴡɴʟᴏᴀᴅɪɴɢ Eɴᴄʀʏᴘᴛᴇᴅ Sᴛᴀʀᴛᴇᴅ...⏳</b></blockquote>\n┃\n" \
-                                   f'┣💃𝐂𝐫𝐞𝐝𝐢𝐭 » {CR}\n┃\n' \
-                                   f"╰━📚𝐁𝐚𝐭𝐜𝐡 » {b_name}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote>📚𝐓𝐢𝐭𝐥𝐞 » {namef}</blockquote>\n┃\n" \
-                                   f"┣🍁𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {quality}\n┃\n" \
-                                   f'┣━🔗𝐋𝐢𝐧𝐤 » <a href="{link0}">**Original Link**</a>\n┃\n' \
-                                   f'╰━━🖇️𝐔𝐫𝐥 » <a href="{url}">**Api Link**</a>\n' \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"🛑**Send** /stop **to stop process**\n┃\n" \
-                                   f"╰━✦𝐁𝐨𝐭 𝐌𝐚𝐝𝐞 𝐁𝐲 ✦ {CREDIT}"
+                            Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
                             Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>" 
                             
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
@@ -2111,7 +2348,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2163,23 +2400,7 @@ async def drm_handler(bot: Client, m: Message):
                                 retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
                                 await asyncio.sleep(2)
 
-                            remaining_links = len(links) - count
-                            progress = (count / len(links)) * 100
-                            Show1 = f"<blockquote>🚀𝐏𝐫𝐨𝐠𝐫𝐞𝐬𝐬 » {progress:.2f}%</blockquote>\n┃\n" \
-                                   f"┣🔗𝐈𝐧𝐝𝐞𝐱 » {count}/{len(links)}\n┃\n" \
-                                   f"╰━🖇️𝐑𝐞𝐦𝐚𝐢𝐧 » {remaining_links}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote><b>⚡Dᴏᴡɴʟᴏᴀᴅɪɴɢ Sᴛᴀʀᴛᴇᴅ...⏳</b></blockquote>\n┃\n" \
-                                   f'┣💃𝐂𝐫𝐞𝐝𝐢𝐭 » {CR}\n┃\n' \
-                                   f"╰━📚𝐁𝐚𝐭𝐜𝐡 » {b_name}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote>📚𝐓𝐢𝐭𝐥𝐞 » {namef}</blockquote>\n┃\n" \
-                                   f"┣🍁𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {quality}\n┃\n" \
-                                   f'┣━🔗𝐋𝐢𝐧𝐤 » <a href="{link0}">**Original Link**</a>\n┃\n' \
-                                   f'╰━━🖇️𝐔𝐫𝐥 » <a href="{url}">**Api Link**</a>\n' \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"🛑**Send** /stop **to stop process**\n┃\n" \
-                                   f"╰━✦𝐁𝐨𝐭 𝐌𝐚𝐝𝐞 𝐁𝐲 ✦ {CREDIT}"
+                            Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
                             Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
                             prog1 = await m.reply_text(Show1, disable_web_page_preview=True)
@@ -2198,7 +2419,6 @@ async def drm_handler(bot: Client, m: Message):
                             
                             success = True
                             count += 1
-                            await asyncio.sleep(1)
                             break  # Exit retry loop on success
                             
                         except Exception as e:
@@ -2212,7 +2432,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2264,28 +2484,12 @@ async def drm_handler(bot: Client, m: Message):
                                 retry_msg = await bot.send_message(channel_id, f'🔄 **Retrying {attempt}/3**\n**Name** =>> `{str(count).zfill(3)} {name1}`')
                                 await asyncio.sleep(2)
 
-                            remaining_links = len(links) - count
-                            progress = (count / len(links)) * 100
-                            Show1 = f"<blockquote>🚀𝐏𝐫𝐨𝐠𝐫𝐞𝐬𝐬 » {progress:.2f}%</blockquote>\n┃\n" \
-                                   f"┣🔗𝐈𝐧𝐝𝐞𝐱 » {count}/{len(links)}\n┃\n" \
-                                   f"╰━🖇️𝐑𝐞𝐦𝐚𝐢𝐧 » {remaining_links}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote><b>⚡Dᴏᴡɴʟᴏᴀᴅɪɴɢ Sᴛᴀʀᴛᴇᴅ...⏳</b></blockquote>\n┃\n" \
-                                   f'┣💃𝐂𝐫𝐞𝐝𝐢𝐭 » {CR}\n┃\n' \
-                                   f"╰━📚𝐁𝐚𝐭𝐜𝐡 » {b_name}\n" \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"<blockquote>📚𝐓𝐢𝐭𝐥𝐞 » {namef}</blockquote>\n┃\n" \
-                                   f"┣🍁𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {quality}\n┃\n" \
-                                   f'┣━🔗𝐋𝐢𝐧𝐤 » <a href="{link0}">**Original Link**</a>\n┃\n' \
-                                   f'╰━━🖇️𝐔𝐫𝐥 » <a href="{url}">**Api Link**</a>\n' \
-                                   f"━━━━━━━━━━━━━━━━━━━━━━━━━\n" \
-                                   f"🛑**Send** /stop **to stop process**\n┃\n" \
-                                   f"╰━✦𝐁𝐨𝐭 𝐌𝐚𝐝𝐞 𝐁𝐲 ✦ {CREDIT}"
+                            Show1 = _dm_card(count, len(links), namef, cur_topic, quality, b_name, count - 1 - failed_count, failed_count)
                             Show = f"<i><b>Video Downloading</b></i>\n<blockquote><b>{str(count).zfill(3)}) {name1}</b></blockquote>"
                             
                             time_since_last_msg = time.time() - last_msg_time
-                            if time_since_last_msg < 10:
-                                await asyncio.sleep(10 - time_since_last_msg)
+                            if time_since_last_msg < 3:
+                                await asyncio.sleep(3 - time_since_last_msg)
                             last_msg_time = time.time()
                             
                             prog = await bot.send_message(channel_id, Show, disable_web_page_preview=True)
@@ -2326,7 +2530,10 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            # Upload in the background; the next link starts downloading straight away.
+                            await _wait_upload()
+                            _up_dir, filename = _stage_for_upload(filename, count)
+                            _start_upload(helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name1, prog, channel_id, message_thread_id=upload_thread_id), count, name1, _up_dir)
                             
                             # Success! Cleanup messages
                             if retry_msg:
@@ -2337,11 +2544,9 @@ async def drm_handler(bot: Client, m: Message):
                             
                             success = True
                             count += 1
-                            await asyncio.sleep(1)
                             break  # Exit retry loop on success
                             
                         except Exception as e:
-                            LOGGER.exception("Upload/download failed (attempt %d/3) for %s: %s", attempt, name1, e)
                             if prog:
                                 try:
                                     await prog.delete(True)
@@ -2352,7 +2557,7 @@ async def drm_handler(bot: Client, m: Message):
                                     await prog1.delete(True)
                                 except:
                                     pass
-                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                            current_error_msg = await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                             
                             if attempt == 3:  # Last attempt failed
                                 # Clean up retry msg, keep only success/fail
@@ -2370,18 +2575,21 @@ async def drm_handler(bot: Client, m: Message):
                         continue
                 
             except Exception as e:
-                LOGGER.exception("Unhandled link failure for %s: %s", name1, e)
-                await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>', disable_web_page_preview=True)
+                await bot.send_message(channel_id, f'⚠️**Downloading Failed**⚠️\n**Name** =>> `{str(count).zfill(3)} {name1}`\n**Url** =>> {url}\n\n<blockquote expandable><i><b>Failed Reason: {str(e)}</b></i></blockquote>{diagnose_failure(e, url)}', disable_web_page_preview=True)
                 count += 1
                 failed_count += 1
                 continue
 
     except Exception as e:
-        LOGGER.exception("Fatal error in drm_handler: %s", e)
         await m.reply_text(str(e))
         await asyncio.sleep(2)
     finally:
+        try:
+            await _wait_upload()  # last file of the batch
+        except Exception as e_last:
+            print(f"Last upload error: {e_last}")
         globals.processing_request = False
+        globals.finish_task(_task_user)
 
     success_count = len(links) - failed_count
     video_count = v2_count + mpd_count + m3u8_count + yt_count + drm_count + zip_count + other_count
@@ -2390,4 +2598,9 @@ async def drm_handler(bot: Client, m: Message):
             await bot.send_message(channel_id, f"<b>-┈━═.•°✅ Completed ✅°•.═━┈-</b>\n<blockquote><b>🎯Batch Name : {b_name}</b></blockquote>\n<blockquote>🔗 Total URLs: {len(links)} \n┃   ┠🔴 Total Failed URLs: {failed_count}\n┃   ┠🟢 Total Successful URLs: {success_count}\n┃   ┃   ┠🎥 Total Video URLs: {video_count}\n┃   ┃   ┠📄 Total PDF URLs: {pdf_count}\n┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>\n")
         else:
             await bot.send_message(channel_id, f"<b>-┈━═.•°✅ Completed ✅°•.═━┈-</b>\n<blockquote><b>🎯Batch Name : {b_name}</b></blockquote>\n<blockquote>🔗 Total URLs: {len(links)} \n┃   ┠🔴 Total Failed URLs: {failed_count}\n┃   ┠🟢 Total Successful URLs: {success_count}\n┃   ┃   ┠🎥 Total Video URLs: {video_count}\n┃   ┃   ┠📄 Total PDF URLs: {pdf_count}\n┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>\n")
-            await bot.send_message(m.chat.id, f"<blockquote><b>✅ Your Task is completed, please check your Set Channel📱</b></blockquote>")
+            if topic_index:
+                try:
+                    await _post_topic_index(bot, channel_id, b_name, topic_index)
+                except Exception as e_idx:
+                    print(f"⚠️ Topic index not sent: {e_idx}")
+            await bot.send_message(m.chat.id, _dm_done(b_name, len(links), success_count, failed_count, len(topic_index or [])))

@@ -1,8 +1,7 @@
 import os
 import re
-import requests
-import subprocess
-from pyrogram import Client, filters
+import asyncio
+from pyrogram import Client
 from pyrogram.types import Message
 
 
@@ -12,45 +11,44 @@ def _sanitize_txt_name(raw: str, default: str = "txt_file") -> str:
 
 
 async def text_to_txt(bot: Client, message: Message):
-    editable = await message.reply_text(
-        "<blockquote><b>Welcome to the Text to .txt Converter!\nSend the text to convert into a `.txt` file.</b></blockquote>"
-    )
-    input_message: Message = await bot.listen(message.chat.id, timeout=120)
+    user_id = str(message.from_user.id)
+    # Inform the user to send the text data and its desired file name
+    editable = await message.reply_text(f"<blockquote><b>Welcome to the Text to .txt Converter!\nSend the **text** for convert into a `.txt` file.</b></blockquote>")
+    try:
+        input_message: Message = await bot.listen(message.chat.id, timeout=180)
+    except asyncio.TimeoutError:
+        await editable.edit_text("⌛ Nothing received. Send /t2t again when ready.")
+        return
     if not input_message.text:
         await message.reply_text("**Send valid text data**")
         return
 
     text_data = input_message.text.strip()
+    await input_message.delete()  # Corrected here
+    
+    await editable.edit("**🔄 Send file name or send /d for filename**")
     try:
-        await input_message.delete()
-    except Exception:
-        pass
-
-    await editable.edit("**🔄 Send file name or send `/d` for default filename**")
-    inputn: Message = await bot.listen(message.chat.id, timeout=120)
-    raw_textn = (inputn.text or "/d").strip()
-    try:
+        inputn: Message = await bot.listen(message.chat.id, timeout=120)
+        raw_textn = (inputn.text or "/d").strip()
         await inputn.delete()
-    except Exception:
-        pass
-    try:
-        await editable.delete()
-    except Exception:
-        pass
+    except asyncio.TimeoutError:
+        raw_textn = '/d'
+    await editable.delete()
 
-    custom_file_name = "txt_file" if raw_textn == "/d" else _sanitize_txt_name(raw_textn)
-    txt_file = os.path.join("downloads", f"{custom_file_name}.txt")
-    os.makedirs(os.path.dirname(txt_file), exist_ok=True)
-    try:
-        with open(txt_file, "w", encoding="utf-8") as f:
-            f.write(text_data)
-        await message.reply_document(
-            document=txt_file,
-            caption=f"`{custom_file_name}.txt`\n\n<blockquote>You can now download your content! 📥</blockquote>",
-        )
-    finally:
-        if os.path.exists(txt_file):
-            try:
-                os.remove(txt_file)
-            except OSError:
-                pass
+    # Only a plain file name: "../" or "/" could overwrite or delete bot files.
+    if raw_textn == '/d':
+        custom_file_name = 'txt_file'
+    else:
+        custom_file_name = _sanitize_txt_name(raw_textn)
+
+    txt_file = os.path.join("downloads", f'{custom_file_name}.txt')
+    os.makedirs(os.path.dirname(txt_file), exist_ok=True)  # Ensure the directory exists
+    with open(txt_file, 'w', encoding='utf-8') as f:
+        f.write(text_data)
+        
+    await message.reply_document(document=txt_file, caption=f"`{custom_file_name}.txt`\n\n<blockquote>You can now download your content! 📥</blockquote>")
+    os.remove(txt_file)
+
+# Define paths for uploaded file and processed file
+UPLOAD_FOLDER = '/path/to/upload/folder'
+EDITED_FILE_PATH = '/path/to/save/edited_output.txt'

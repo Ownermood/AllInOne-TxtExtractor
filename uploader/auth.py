@@ -1,24 +1,22 @@
 from pyrogram import Client, filters
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
-from pyrogram.handlers import MessageHandler
+from pyrogram.types import Message
 from datetime import datetime
-import asyncio
+
+
+def _parse_expiry(expiry) -> datetime:
+    if isinstance(expiry, datetime):
+        return expiry
+    text = str(expiry or "").strip()
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from db import db
 from vars import *
-
-async def handle_subscription_end(client: Client, user_id: int):
-    try:
-        await client.send_message(
-            user_id,
-            "**⚠️ Subscription Ended**\n"
-            "Your access has expired. Contact admin to renew."
-        )
-    except Exception:
-        pass
 
 # Command to add a new user
 async def add_user_cmd(client: Client, message: Message):
@@ -121,16 +119,6 @@ async def remove_user_cmd(client: Client, message: Message):
     except Exception as e:
         await message.reply_text(f"❌ Error: {str(e)}")
 
-def _parse_expiry(expiry) -> datetime:
-    if isinstance(expiry, datetime):
-        return expiry
-    text = str(expiry or "").strip()
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
-
-
 # Command to list all users
 async def list_users_cmd(client: Client, message: Message):
     """List all users of the bot"""
@@ -175,7 +163,9 @@ async def my_plan_cmd(client: Client, message: Message):
             await message.reply_text("❌ No active plan.")
             return
 
-        expiry = _parse_expiry(user['expiry_date'])
+        expiry = user['expiry_date']
+        if isinstance(expiry, str):
+            expiry = datetime.strptime(expiry, "%Y-%m-%d %H:%M:%S")
         days_left = (expiry - datetime.now()).days
 
         await message.reply_text(
@@ -195,16 +185,3 @@ list_users_handler = filters.command("users") & filters.private, list_users_cmd
 my_plan_handler = filters.command("plan") & filters.private, my_plan_cmd
 
 # Decorator for checking user authorization
-def check_auth():
-    def decorator(func):
-        async def wrapper(client, message, *args, **kwargs):
-            bot_info = await client.get_me()
-            bot_username = bot_info.username
-            if not db.is_user_authorized(message.from_user.id, bot_username):
-                return await message.reply(
-                    "**❌ Access Denied**\n"
-                    "Contact admin to get access."
-                )
-            return await func(client, message, *args, **kwargs)
-        return wrapper
-    return decorator

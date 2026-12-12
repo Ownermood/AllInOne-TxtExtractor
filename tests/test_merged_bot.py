@@ -521,7 +521,9 @@ class TestStaticIntegrity(unittest.TestCase):
         with open(os.path.join(ROOT_DIR, "uploader", "drm_handler.py"), encoding="utf-8") as df:
             drm_src = df.read()
         self.assertNotIn("    import shutil", drm_src)
-        self.assertIn('if globals.CR_LINK else f"<b>{CR}</b>"', drm_src)
+        # Credit link must never be an empty href: the caption builder falls back
+        # through globals.CR_LINK -> CREDIT_LINK -> a default t.me link.
+        self.assertIn('globals.CR_LINK or CREDIT_LINK', drm_src)
         self.assertIn("pin_topic_mode = False", drm_src)
 
     def test_non_drm_converters_and_utilities(self):
