@@ -86,6 +86,8 @@ for uid in SUDO_USERS:
 CHANNEL_ID = _env_int("CHANNEL_ID", 0)
 CHANNEL_ID2 = _env_int("CHANNEL_ID2", CHANNEL_ID)
 PREMIUM_LOGS = _env_int("PREMIUM_LOGS", CHANNEL_ID)
+# TXT archive channel: every extracted .txt is also auto-posted here. 0 = off.
+TXT_CHANNEL_ID = _env_int("TXT_CHANNEL_ID", 0)
 FORCE_CHANNEL = getenv("FORCE_CHANNEL", "").strip()
 
 # Optional MongoDB connection string (falls back to local JSON / in-memory store if empty)
