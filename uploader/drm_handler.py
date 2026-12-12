@@ -854,6 +854,15 @@ async def drm_handler(bot: Client, m: Message):
         last_msg_time = 0
         topic_index = []          # [(topic name, thread id or header message id)] for the end index
         topic_seen = {}
+        subject_first_msg = {}    # topic -> first uploaded file msg id (fallback index when no marker exists)
+
+        def _mark_subject(topic, msg):
+            """Remember the first uploaded message of each subject so the end-of-batch
+            index can link to it even when no forum topic / header / pin was made."""
+            mid = getattr(msg, "id", None)
+            if topic and mid and topic not in subject_first_msg:
+                subject_first_msg[topic] = mid
+
         last_header_topic = None
         topic_warned = False      # told the user once that topics could not be made
         bot_username = None
@@ -1651,6 +1660,7 @@ async def drm_handler(bot: Client, m: Message):
                         copy = await send_document_with_fallback(bot, chat_id=channel_id, document=ka, caption=cc1, message_thread_id=upload_thread_id)
                     else:
                         copy = await bot.send_document(chat_id=channel_id, document=ka, caption=cc1)
+                    _mark_subject(cur_topic, copy)
                     count+=1
                     os.remove(ka)
 
@@ -1670,6 +1680,7 @@ async def drm_handler(bot: Client, m: Message):
                             copy = await send_document_with_fallback(bot, chat_id=channel_id, document=pdf_file, caption=cc1, message_thread_id=upload_thread_id)
                         else:
                             copy = await bot.send_document(chat_id=channel_id, document=pdf_file, caption=cc1)
+                        _mark_subject(cur_topic, copy)
                         count += 1
                         os.remove(pdf_file)
                     except Exception as e:
@@ -1697,6 +1708,7 @@ async def drm_handler(bot: Client, m: Message):
                             copy = await send_document_with_fallback(bot, chat_id=channel_id, document=pdf_file, caption=cc1, message_thread_id=upload_thread_id)
                         else:
                             copy = await bot.send_document(chat_id=channel_id, document=pdf_file, caption=cc1)
+                        _mark_subject(cur_topic, copy)
                         count += 1
                         os.remove(pdf_file)
                     except Exception as e:
@@ -1724,6 +1736,7 @@ async def drm_handler(bot: Client, m: Message):
                             copy = await send_document_with_fallback(bot, chat_id=channel_id, document=pdf_file, caption=cc1, message_thread_id=upload_thread_id)
                         else:
                             copy = await bot.send_document(chat_id=channel_id, document=pdf_file, caption=cc1)
+                        _mark_subject(cur_topic, copy)
                         count += 1
                         os.remove(pdf_file)
                     except Exception as e:
@@ -1781,7 +1794,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
 
                             if retry_msg:
                                 try: await retry_msg.delete(True)
@@ -1848,7 +1861,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
 
                             # Cleanup temp directory
                             shutil.rmtree(out_dir, ignore_errors=True)
@@ -1918,7 +1931,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
 
                             if retry_msg:
                                 try: await retry_msg.delete(True)
@@ -2013,6 +2026,7 @@ async def drm_handler(bot: Client, m: Message):
                                         copy = await send_document_with_fallback(bot, chat_id=channel_id, document=f'{namef}.pdf', caption=cc1, message_thread_id=upload_thread_id)
                                     else:
                                         copy = await bot.send_document(chat_id=channel_id, document=f'{namef}.pdf', caption=cc1)
+                                    _mark_subject(cur_topic, copy)
                                     count += 1
                                     os.remove(f'{namef}.pdf')
                                     success = True
@@ -2102,6 +2116,7 @@ async def drm_handler(bot: Client, m: Message):
                         img_dest = f"{namef}.{ext}"
                         await helper.direct_download_file(url, img_dest)
                         copy = await send_photo_with_fallback(bot, chat_id=channel_id, photo=img_dest, caption=ccimg, message_thread_id=upload_thread_id)
+                        _mark_subject(cur_topic, copy)
                         count += 1
                         if os.path.exists(img_dest):
                             os.remove(img_dest)
@@ -2120,6 +2135,7 @@ async def drm_handler(bot: Client, m: Message):
                         aud_dest = f"{namef}.{ext}"
                         await helper.direct_download_file(url, aud_dest)
                         copy = await send_document_with_fallback(bot, chat_id=channel_id, document=aud_dest, caption=ccm, message_thread_id=upload_thread_id)
+                        _mark_subject(cur_topic, copy)
                         count += 1
                         if os.path.exists(aud_dest):
                             os.remove(aud_dest)
@@ -2180,7 +2196,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
                             
                             # Success! Cleanup messages
                             if retry_msg:
@@ -2275,7 +2291,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
                             
                             # Success! Cleanup messages
                             if retry_msg:
@@ -2377,7 +2393,7 @@ async def drm_handler(bot: Client, m: Message):
                             if prog:
                                 try: await prog.delete(True)
                                 except: pass
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
                             
                             # Success! Cleanup messages
                             if retry_msg:
@@ -2462,7 +2478,7 @@ async def drm_handler(bot: Client, m: Message):
                             filename = res_file
                             await prog1.delete(True)
                             await prog.delete(True)
-                            await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id)
+                            _mark_subject(cur_topic, await helper.send_vid(bot, m, cc, filename, vidwatermark, thumb, name, prog, channel_id, message_thread_id=upload_thread_id))
                             
                             # Success! Cleanup messages
                             if retry_msg:
@@ -2673,13 +2689,26 @@ async def drm_handler(bot: Client, m: Message):
         except Exception:
             pass
     if m.document:
-        if raw_text7 == "/d":
-            await bot.send_message(channel_id, f"<b>-┈━═.•°✅ Completed ✅°•.═━┈-</b>\n<blockquote><b>🎯Batch Name : {b_name}</b></blockquote>\n<blockquote>🔗 Total URLs: {len(links)} \n┃   ┠🔴 Total Failed URLs: {failed_count}\n┃   ┠🟢 Total Successful URLs: {success_count}\n┃   ┃   ┠🎥 Total Video URLs: {video_count}\n┃   ┃   ┠📄 Total PDF URLs: {pdf_count}\n┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>\n")
-        else:
-            await bot.send_message(channel_id, f"<b>-┈━═.•°✅ Completed ✅°•.═━┈-</b>\n<blockquote><b>🎯Batch Name : {b_name}</b></blockquote>\n<blockquote>🔗 Total URLs: {len(links)} \n┃   ┠🔴 Total Failed URLs: {failed_count}\n┃   ┠🟢 Total Successful URLs: {success_count}\n┃   ┃   ┠🎥 Total Video URLs: {video_count}\n┃   ┃   ┠📄 Total PDF URLs: {pdf_count}\n┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>\n")
-            if topic_index:
+        _summary = ui.card(
+            "✅ COMPLETED",
+            f"<blockquote><b>🎯 Batch Name : {b_name}</b></blockquote>\n"
+            f"<blockquote>🔗 Total URLs: {len(links)} \n"
+            f"┃   ┠🔴 Total Failed URLs: {failed_count}\n"
+            f"┃   ┠🟢 Total Successful URLs: {success_count}\n"
+            f"┃   ┃   ┠🎥 Total Video URLs: {video_count}\n"
+            f"┃   ┃   ┠📄 Total PDF URLs: {pdf_count}\n"
+            f"┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>",
+        )
+        await bot.send_message(channel_id, _summary)
+        if raw_text7 != "/d":
+            # End-of-batch index on every channel/group run: prefer the marker-based
+            # topic_index (forum topics / headers / pins); otherwise fall back to the
+            # first uploaded file of each subject, so plain channels and PDF-only
+            # batches also get the linked index.
+            final_index = topic_index or [(name, mid) for name, mid in subject_first_msg.items()]
+            if final_index:
                 try:
-                    await _post_topic_index(bot, channel_id, b_name, topic_index)
+                    await _post_topic_index(bot, channel_id, b_name, final_index)
                 except Exception as e_idx:
                     print(f"⚠️ Topic index not sent: {e_idx}")
-            await bot.send_message(m.chat.id, _dm_done(b_name, len(links), success_count, failed_count, len(topic_index or [])))
+            await bot.send_message(m.chat.id, _dm_done(b_name, len(links), success_count, failed_count, len(final_index or [])))

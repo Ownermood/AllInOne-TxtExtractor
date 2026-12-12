@@ -811,6 +811,9 @@ async def send_vid(
     channel_id,
     message_thread_id=None
 ):
+    # The sent message (first part, if split) so the caller can build a
+    # per-subject index that links to the uploaded file. None if the send failed.
+    result_msg = None
     # ==========================
     # THUMBNAIL GENERATION
     # ==========================
@@ -930,7 +933,7 @@ async def send_vid(
                 
                 try:
                     if message_thread_id:
-                        await send_video_with_fallback(bot,
+                        result_msg = result_msg or await send_video_with_fallback(bot,
                             chat_id=channel_id,
                             video=part_file,
                             caption=part_caption,
@@ -944,7 +947,7 @@ async def send_vid(
                             progress_args=(reply, start_time)
                         )
                     else:
-                        await bot.send_video(
+                        result_msg = result_msg or await bot.send_video(
                             chat_id=channel_id,
                             video=part_file,
                             caption=part_caption,
@@ -958,7 +961,7 @@ async def send_vid(
                         )
                 except Exception:
                     if message_thread_id:
-                        await send_document_with_fallback(bot,
+                        result_msg = result_msg or await send_document_with_fallback(bot,
                             chat_id=channel_id,
                             document=part_file,
                             caption=part_caption,
@@ -967,7 +970,7 @@ async def send_vid(
                             progress_args=(reply, start_time)
                         )
                     else:
-                        await bot.send_document(
+                        result_msg = result_msg or await bot.send_document(
                             chat_id=channel_id,
                             document=part_file,
                             caption=part_caption,
@@ -990,7 +993,7 @@ async def send_vid(
             # ==========================
             try:
                 if message_thread_id:
-                    await send_video_with_fallback(bot,
+                    result_msg = result_msg or await send_video_with_fallback(bot,
                         chat_id=channel_id,
                         video=w_filename,
                         caption=cc,
@@ -1004,7 +1007,7 @@ async def send_vid(
                         progress_args=(reply, start_time)
                     )
                 else:
-                    await bot.send_video(
+                    result_msg = result_msg or await bot.send_video(
                         chat_id=channel_id,
                         video=w_filename,
                         caption=cc,
@@ -1018,7 +1021,7 @@ async def send_vid(
                     )
             except Exception:
                 if message_thread_id:
-                    await send_document_with_fallback(bot,
+                    result_msg = result_msg or await send_document_with_fallback(bot,
                         chat_id=channel_id,
                         document=w_filename,
                         caption=cc,
@@ -1027,7 +1030,7 @@ async def send_vid(
                         progress_args=(reply, start_time)
                     )
                 else:
-                    await bot.send_document(
+                    result_msg = result_msg or await bot.send_document(
                         chat_id=channel_id,
                         document=w_filename,
                         caption=cc,
@@ -1060,6 +1063,7 @@ async def send_vid(
             os.remove(f"{filename}.jpg")
         except:
             pass
+    return result_msg
 
 import zipfile
 import shutil
