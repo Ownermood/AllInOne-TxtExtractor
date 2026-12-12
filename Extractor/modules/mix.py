@@ -7,6 +7,7 @@ from base64 import b64decode
 from pyrogram import filters
 import cloudscraper
 from Extractor import app
+from Extractor.core import ux
 from config import PREMIUM_LOGS, join,BOT_TEXT
 import os
 import base64
@@ -154,8 +155,7 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
     """Process and extract course content."""
     try:
         progress_msg = await message.reply_text(
-            "🔄 <b>Processing Large Batch</b>\n"
-            f"└─ Initializing batch: <code>{sanitized_course_name}</code>"
+            ux.card("🎯 EXTRACTOR", ux.working(f"Batch start: <code>{sanitized_course_name}</code>"))
         )
 
         async with aiohttp.ClientSession() as session:
@@ -168,8 +168,7 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
 
             if not j2.get("data"):
                 await progress_msg.edit_text(
-                    "❌ <b>No Content Found</b>\n\n"
-                    "Try switching to v3 and retry."
+                    ux.card("🎯 EXTRACTOR", ux.fail("Koi content nahi mila — v3 pe switch karke dobara try karo"))
                 )
                 return
 
@@ -189,9 +188,11 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                     processed += 1
                     if processed % 5 == 0:  # Update progress every 5 items
                         await progress_msg.edit_text(
-                            "🔄 <b>Processing Large Batch</b>\n"
-                            f"├─ Progress: {processed}/{total_items}\n"
-                            f"└─ Current: <code>{item.get('Title', 'Unknown')}</code>"
+                            ux.card(
+                                "🎯 EXTRACTOR",
+                                ux.working(f"{processed}/{total_items} items")
+                                + f"\n📂 <code>{item.get('Title', 'Unknown')}</code>"
+                            )
                         )
 
             if tasks:
@@ -201,7 +202,7 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                         all_outputs.extend(res)
 
             if not all_outputs:
-                await progress_msg.edit_text("❌ <b>No content found in this batch</b>")
+                await progress_msg.edit_text(ux.card("🎯 EXTRACTOR", ux.fail("Is batch me koi content nahi mila")))
                 return
 
             # Count content types
@@ -220,19 +221,18 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
             minutes, seconds = divmod(duration.total_seconds(), 60)
 
             # Prepare caption
-            caption = (
-                f"🎓 COURSE EXTRACTED 🎓\n\n"
-                f"📱 APP: {app_name}\n"
-                f"📚 BATCH: {sanitized_course_name}\n"
-                f"⏱ EXTRACTION TIME: {int(minutes):02d}:{int(seconds):02d}\n"
-                f"📅 DATE: {datetime.now(pytz.timezone('Asia/Kolkata')).strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
-                f"📊 CONTENT STATS\n"
-                f"├─ 📁 Total Links: {len(all_outputs)}\n"
-                f"├─ 🎬 Videos: {video_count}\n"
-                f"├─ 📄 PDFs: {pdf_count}\n"
-                f"└─ 🔐 Encrypted: {encrypted_count}\n\n"
-                f"🚀 Extracted by: @{(await app.get_me()).username}\n\n"
-                f"╾───• {BOT_TEXT} •───╼"
+            caption = ux.card(
+                "🎯 COURSE EXTRACTED",
+                f"📱 App: {app_name}\n"
+                f"📚 Batch: {sanitized_course_name}\n"
+                f"⏱ Time: {int(minutes):02d}:{int(seconds):02d}\n"
+                f"📅 Date: {datetime.now(pytz.timezone('Asia/Kolkata')).strftime('%d-%m-%Y %H:%M:%S')} IST\n\n"
+                f"📁 Total: {len(all_outputs)}\n"
+                f"🎬 Videos: {video_count}\n"
+                f"📄 PDFs: {pdf_count}\n"
+                f"🔐 Protected: {encrypted_count}\n\n"
+                f"🚀 Extracted by: @{(await app.get_me()).username}\n"
+                f"{BOT_TEXT}"
             )
 
             # Send file
@@ -256,18 +256,15 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                     pass
 
             await progress_msg.edit_text(
-                "✅ <b>Extraction completed successfully!</b>\n\n"
-                f"📊 𝗙𝗶𝗻𝗮𝗹 𝗦𝘁𝗮𝘁𝘂𝘀:\n"
-                f"📚 Processed: {total_items} items\n"
-                f"📤 File has been uploaded\n\n"
-                f"Thank you for using 𝐏𝐑𝐎 𝐄𝐗𝐓𝐑𝐀𝐂𝐓𝐎𝐑 🫵! 🌟"
+                ux.card(
+                    "🎯 EXTRACTOR",
+                    ux.ok("Extraction complete") + f"\n📚 Processed: {total_items} items\n📤 File bhej diya"
+                )
             )
 
     except Exception as e:
         logger.error(f"Error in v2_new: {e}")
         await message.reply_text(
-            "❌ <b>An error occurred</b>\n\n"
-            f"Error: <code>{str(e)}</code>\n\n"
-            "Please try again or contact support."
+            ux.card("🎯 EXTRACTOR", ux.fail(f"Error: <code>{str(e)}</code>") + "\nDobara try karo")
         )
                               
