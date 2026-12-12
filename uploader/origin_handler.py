@@ -28,6 +28,11 @@ from utils import diagnose_failure
 from origin_media_tools import download_public_video, unlock_pdf_file, MAX_PDF_BYTES
 
 DIV = "━━━━━━━━━━━━━━━━━━━━"
+
+# Pending Video/PDF Tool input waits, keyed by chat id. When the user navigates away
+# (taps any other menu button) the wait is cancelled quietly, so the old confusing
+# "closed/retry" line never pops up mid-way through something else.
+_TOOL_WAITERS: dict[int, Any] = {}
 BATCHES_PER_PAGE = 6
 SECTIONS_PER_PAGE = 10
 LECTURES_PER_PAGE = 10
@@ -350,6 +355,43 @@ async def _safe_edit(msg: Message, text: str, reply_markup: Optional[InlineKeybo
         return await msg.edit_text(text=text[:4096], reply_markup=reply_markup, parse_mode=parse_mode, disable_web_page_preview=True)
     except Exception:
         return await msg.reply_text(text=text[:4096], reply_markup=reply_markup, parse_mode=parse_mode, disable_web_page_preview=True)
+
+
+async def _resolve_links_live(client: Client, oc: OriginClient, chat_id: int, items: list[dict[str, Any]]) -> Message:
+    """Resolve stream URLs for `items` while keeping ONE status message updated with the
+    running count, so a big batch (hundreds of links) never looks frozen. Returns the
+    status Message (caller deletes it). Each link is bounded by per-request HTTP timeouts,
+    so this cannot hang indefinitely."""
+    m_pdfs = sum(1 for v in items if (v.get("item_type") or "").lower() == "pdf")
+    base = f"🎬 Lectures: {len(items) - m_pdfs} | 📄 PDFs: {m_pdfs}"
+    status = await client.send_message(chat_id, f"⏳ Resolving links...\n{base}")
+    prog = {"done": 0, "total": len(items)}
+    lock = threading.Lock()
+
+    def _on_progress(done: int, total: int) -> None:
+        with lock:
+            prog["done"] = done
+            prog["total"] = total
+
+    resolve_task = asyncio.create_task(
+        asyncio.to_thread(oc.resolve_stream_urls_batch, items, _on_progress)
+    )
+    last_shown = -1
+    while not resolve_task.done():
+        await asyncio.sleep(3)
+        with lock:
+            d, tot = prog["done"], prog["total"]
+        if d != last_shown:
+            last_shown = d
+            try:
+                await status.edit_text(f"⏳ Resolving links... {d}/{tot}\n{base}")
+            except Exception:
+                pass
+    try:
+        await resolve_task
+    except Exception:
+        pass
+    return status
 
 
 def _welcome_kb() -> InlineKeyboardMarkup:
@@ -1156,6 +1198,13 @@ def register_origin_handlers(bot: Client) -> None:
         msg = cq.message
         st = _ustate(user_id)
 
+        # User tapped a menu button: if a Video/PDF Tool was waiting for a URL/file,
+        # cancel that wait quietly (no "timed out" message). The current handler task
+        # isn't registered yet, so this only cancels a prior pending tool wait.
+        _waiter = _TOOL_WAITERS.pop(msg.chat.id, None)
+        if _waiter is not None and not _waiter.done():
+            _waiter.cancel()
+
         if data == "og_tools":
             kb = InlineKeyboardMarkup([
                 [InlineKeyboardButton("🎬 Download Direct Video / HLS", callback_data="og_tool_video")],
@@ -1176,6 +1225,7 @@ def register_origin_handlers(bot: Client) -> None:
             os.makedirs(WORK_ROOT, exist_ok=True)
             work_dir = tempfile.mkdtemp(prefix=f"origin_tool_video_{user_id}_", dir=WORK_ROOT)
             status = None
+            _TOOL_WAITERS[msg.chat.id] = asyncio.current_task()
             try:
                 url_msg = await client.ask(
                     msg.chat.id,
@@ -1201,11 +1251,15 @@ def register_origin_handlers(bot: Client) -> None:
                     await status.delete()
                 except Exception:
                     pass
+            except asyncio.CancelledError:
+                # User moved on to another menu; close quietly, finally cleans up.
+                return
             except asyncio.TimeoutError:
-                await client.send_message(msg.chat.id, "⏱️ Video tool timed out. Open Video / PDF Tools to retry.")
+                await client.send_message(msg.chat.id, f"🎬 Video Tool Closed\n{DIV}\nKoi link nahi aaya, isliye band kar diya.")
             except Exception as exc:
                 await client.send_message(msg.chat.id, f"❌ Video download failed: {html.escape(str(exc))}", parse_mode=ParseMode.HTML)
             finally:
+                _TOOL_WAITERS.pop(msg.chat.id, None)
                 if status:
                     try:
                         await status.delete()
@@ -1217,6 +1271,7 @@ def register_origin_handlers(bot: Client) -> None:
         if data == "og_tool_pdf":
             os.makedirs(WORK_ROOT, exist_ok=True)
             work_dir = tempfile.mkdtemp(prefix=f"origin_tool_pdf_{user_id}_", dir=WORK_ROOT)
+            _TOOL_WAITERS[msg.chat.id] = asyncio.current_task()
             try:
                 pdf_msg = await client.ask(
                     msg.chat.id,
@@ -1248,11 +1303,15 @@ def register_origin_handlers(bot: Client) -> None:
                     msg.chat.id, document=output_path,
                     caption="✅ Unlocked PDF copy ready.",
                 )
+            except asyncio.CancelledError:
+                # User moved on to another menu; close quietly, finally cleans up.
+                return
             except asyncio.TimeoutError:
-                await client.send_message(msg.chat.id, "⏱️ PDF tool timed out. Open Video / PDF Tools to retry.")
+                await client.send_message(msg.chat.id, f"🔓 PDF Tool Closed\n{DIV}\nKoi PDF/password nahi aaya, isliye band kar diya.")
             except Exception as exc:
                 await client.send_message(msg.chat.id, f"❌ PDF unlock failed: {html.escape(str(exc))}", parse_mode=ParseMode.HTML)
             finally:
+                _TOOL_WAITERS.pop(msg.chat.id, None)
                 shutil.rmtree(work_dir, ignore_errors=True)
             return
 
@@ -1324,37 +1383,7 @@ def register_origin_handlers(bot: Client) -> None:
             oc = await _get_client(user_id)
             if not oc:
                 return
-            m_pdfs = sum(1 for v in all_vids if (v.get("item_type") or "").lower() == "pdf")
-            _base = f"🎬 Lectures: {len(all_vids) - m_pdfs} | 📄 PDFs: {m_pdfs}"
-            status = await client.send_message(msg.chat.id, f"⏳ Resolving links...\n{_base}")
-            # Live progress so a big batch (hundreds of links) never looks frozen: resolve in a
-            # background thread while editing one status message with the running count.
-            _prog = {"done": 0, "total": len(all_vids)}
-            _plock = threading.Lock()
-
-            def _on_progress(done: int, total: int) -> None:
-                with _plock:
-                    _prog["done"] = done
-                    _prog["total"] = total
-
-            resolve_task = asyncio.create_task(
-                asyncio.to_thread(oc.resolve_stream_urls_batch, all_vids, _on_progress)
-            )
-            _last_shown = -1
-            while not resolve_task.done():
-                await asyncio.sleep(3)
-                with _plock:
-                    d, tot = _prog["done"], _prog["total"]
-                if d != _last_shown:
-                    _last_shown = d
-                    try:
-                        await status.edit_text(f"⏳ Resolving links... {d}/{tot}\n{_base}")
-                    except Exception:
-                        pass
-            try:
-                await resolve_task
-            except Exception:
-                pass
+            status = await _resolve_links_live(client, oc, msg.chat.id, all_vids)
             lines, ep, el = [], 0, 0
             for sname, vs in sec_map.items():
                 for v in vs:
@@ -1389,6 +1418,57 @@ def register_origin_handlers(bot: Client) -> None:
                 try:
                     from Extractor.modules.txt_archive import archive_txt as _archive_txt
                     await _archive_txt(client, tp, "Origin", batch_name=bname)
+                except Exception:
+                    pass
+            return
+
+        if data == "og_export_pdf_txt":
+            # "All PDF": a TXT with ONLY the PDF links, in subject order, keeping each
+            # PDF's [Pass: ...] so the upload-side unlock works. No videos included.
+            sec_map = st.get("sections") or {}
+            bname = (st.get("catalog") or {}).get("batch_name") or "Batch"
+            all_vids = [v for vs in sec_map.values() for v in vs]
+            pdf_items = [v for v in all_vids if (v.get("item_type") or "").lower() == "pdf"]
+            if not pdf_items:
+                await client.send_message(msg.chat.id, "Is batch me koi PDF nahi mili.")
+                return
+            oc = await _get_client(user_id)
+            if not oc:
+                return
+            # Resolve only the PDFs (skip videos) with the same live progress.
+            status = await _resolve_links_live(client, oc, msg.chat.id, pdf_items)
+            lines = []
+            for sname, vs in sec_map.items():
+                for v in vs:
+                    if (v.get("item_type") or "").lower() != "pdf":
+                        continue
+                    surl = (v.get("stream_url") or "").strip()
+                    if not surl:
+                        continue
+                    t = (v.get("title") or "PDF").strip()
+                    if v.get("pdf_password"):
+                        t = f"{t} [Pass: {v['pdf_password']}]"
+                    lines.append(f"({sname}) {t}: {surl}")
+            try:
+                await status.delete()
+            except Exception:
+                pass
+            if not lines:
+                await client.send_message(msg.chat.id, "No streamable PDF links found.")
+                return
+            safe = re.sub(r"[^A-Za-z0-9._ -]+", "_", bname).strip(" ._")[:60] or "batch"
+            with tempfile.TemporaryDirectory() as td:
+                tp = os.path.join(td, f"{safe} (All PDF).txt")
+                with open(tp, "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+                await client.send_document(
+                    msg.chat.id,
+                    document=tp,
+                    caption=f"📄 {bname} — All PDF\n📚 Sections: {len(sec_map)}\n📄 PDFs: {len(lines)}\n📦 Total Links: {len(lines)}",
+                )
+                try:
+                    from Extractor.modules.txt_archive import archive_txt as _archive_txt
+                    await _archive_txt(client, tp, "Origin", batch_name=f"{bname} (All PDF)")
                 except Exception:
                     pass
             return

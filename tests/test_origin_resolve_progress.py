@@ -105,16 +105,19 @@ class ResolveSignature(unittest.TestCase):
 
 
 class ExportHandlerWiring(unittest.TestCase):
-    def test_export_drives_live_progress_message(self):
-        # resolve is handed the progress callback
-        self.assertIn("resolve_stream_urls_batch, all_vids, _on_progress", HANDLER)
-        # a background task + poll loop edits one status message with the running count
+    def test_live_progress_helper_drives_one_edited_message(self):
+        # shared helper resolves with the progress callback and edits one status message
+        self.assertIn("async def _resolve_links_live", HANDLER)
+        self.assertIn("resolve_stream_urls_batch, items, _on_progress", HANDLER)
         self.assertIn("resolve_task = asyncio.create_task", HANDLER)
         self.assertIn("while not resolve_task.done():", HANDLER)
         self.assertIn("Resolving links... {d}/{tot}", HANDLER)
         self.assertIn("await status.edit_text", HANDLER)
         # change-detection guard so we don't spam edits / hit MESSAGE_NOT_MODIFIED
-        self.assertIn("if d != _last_shown:", HANDLER)
+        self.assertIn("if d != last_shown:", HANDLER)
+
+    def test_both_exports_use_the_helper(self):
+        self.assertEqual(HANDLER.count("await _resolve_links_live(client, oc, msg.chat.id"), 2)
 
 
 def _handler_block(name: str) -> str:
@@ -143,18 +146,71 @@ class TimeoutMessageIsolation(unittest.TestCase):
         self.assertNotIn("wait_for", block)
         self.assertNotIn("timed out", block)
 
-    def test_timeout_message_only_in_video_tool_input_wait(self):
-        # the string exists exactly once, inside og_tool_video, guarded by asyncio.TimeoutError
-        self.assertEqual(HANDLER.count("Video tool timed out"), 1)
+    def test_timeout_belongs_only_to_video_tool_input_wait(self):
+        # the Video Tool's timeout line lives only in og_tool_video, guarded by
+        # asyncio.TimeoutError, and comes from the user-input wait (client.ask)
+        self.assertEqual(HANDLER.count("Video Tool Closed"), 1)
         video_block = _handler_block("og_tool_video")
-        self.assertIn("Video tool timed out", video_block)
+        self.assertIn("Video Tool Closed", video_block)
         self.assertIn("except asyncio.TimeoutError:", video_block)
-        self.assertIn("client.ask", video_block)  # it comes from the user-input wait
+        self.assertIn("client.ask", video_block)
+        # the old confusing wording is fully removed
+        self.assertNotIn("Video tool timed out", HANDLER)
 
     def test_resolve_has_no_overall_timeout_wrapper(self):
         # resolve is awaited directly / via create_task, never wrapped in asyncio.wait_for
         self.assertNotIn("wait_for(asyncio.to_thread(oc.resolve_stream_urls_batch", HANDLER)
         self.assertNotIn("wait_for(resolve_task", HANDLER)
+
+
+class QuietCancelOfIdleTool(unittest.TestCase):
+    """When the user taps any other menu button, a pending Video/PDF Tool wait is
+    cancelled quietly; a genuine 120s timeout shows one clear card line (no 'retry')."""
+
+    def test_waiter_registered_and_cancelled_on_navigation(self):
+        self.assertIn("_TOOL_WAITERS", HANDLER)
+        # tool branches register the current task
+        self.assertEqual(HANDLER.count("_TOOL_WAITERS[msg.chat.id] = asyncio.current_task()"), 2)
+        # top of callback cancels a prior pending wait
+        self.assertIn("_waiter = _TOOL_WAITERS.pop(msg.chat.id, None)", HANDLER)
+        self.assertIn("_waiter.cancel()", HANDLER)
+        # tools clean the registry up in finally
+        self.assertEqual(HANDLER.count("_TOOL_WAITERS.pop(msg.chat.id, None)"), 3)  # top + 2 finally
+
+    def test_cancel_is_quiet_and_timeout_is_a_card(self):
+        # cancellation returns quietly (no message)
+        self.assertEqual(HANDLER.count("except asyncio.CancelledError:"), 2)
+        # old confusing line is gone; new single card line used
+        self.assertNotIn("Open Video / PDF Tools to retry", HANDLER)
+        self.assertIn("Video Tool Closed", HANDLER)
+        self.assertIn("PDF Tool Closed", HANDLER)
+
+
+class AllPdfExportOption(unittest.TestCase):
+    """'All PDF' button + handler: TXT with only PDF links, subject order, keeps [Pass: ...]."""
+
+    def test_button_present(self):
+        self.assertIn('callback_data="og_export_pdf_txt"', HANDLER)
+        self.assertIn('"📄 All PDF"', HANDLER)
+
+    def test_handler_filters_pdfs_and_keeps_pass(self):
+        block = _handler_block("og_export_pdf_txt")
+        # only PDFs
+        self.assertIn('pdf_items = [v for v in all_vids if (v.get("item_type") or "").lower() == "pdf"]', HANDLER)
+        self.assertIn('if (v.get("item_type") or "").lower() != "pdf":', block)
+        self.assertIn("continue", block)
+        # keeps the [Pass: ...] marker so upload-side unlock still works
+        self.assertIn("[Pass: {v['pdf_password']}]", block)
+        # resolves only the PDFs (not the whole batch) with live progress
+        self.assertIn("_resolve_links_live(client, oc, msg.chat.id, pdf_items)", block)
+        # labelled output + count
+        self.assertIn("All PDF", block)
+        self.assertIn("📄 PDFs: {len(lines)}", block)
+
+    def test_handler_preserves_subject_order(self):
+        # iterate sec_map in its insertion order (subject order), same as og_export_txt
+        block = _handler_block("og_export_pdf_txt")
+        self.assertIn("for sname, vs in sec_map.items():", block)
 
 
 if __name__ == "__main__":
