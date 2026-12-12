@@ -254,6 +254,44 @@ def _ustate(user_id: int) -> dict[str, Any]:
     return _user_state.setdefault(user_id, {"selected": set(), "multi_mode": False, "dash_page": 0, "lec_page": 0})
 
 
+def _collect_missing(st: dict, user_id: int) -> list:
+    """Merge this session's in-memory key-missing lectures with the ones persisted
+    in origin_keystore (which survive a restart), deduped by video id.
+
+    Returns 6-tuples (vid, title, sec_name, lec, batch_name, upload_chat). The
+    persisted records carry their own batch/upload; in-memory ones use st's last
+    batch/upload. In-memory entries override persisted ones for the same vid.
+    """
+    out: dict[str, tuple] = {}
+    try:
+        for rec in origin_keystore.list_missing(user_id):
+            vid = str(rec.get("vid") or "").strip().lower()
+            if not vid:
+                continue
+            out[vid] = (
+                vid,
+                rec.get("title") or "",
+                rec.get("sec_name") or "",
+                rec.get("lec") if isinstance(rec.get("lec"), dict) else {},
+                rec.get("batch_name") or "",
+                int(rec.get("upload_chat") or 0),
+            )
+    except Exception:
+        pass
+    mem_bname = st.get("last_failed_batch") or ""
+    mem_up = int(st.get("last_failed_upload_chat") or 0)
+    for tup in (st.get("missing_keys") or []):
+        try:
+            vid, title, sec_name, lec = tup
+        except Exception:
+            continue
+        vid = str(vid).strip().lower()
+        if not vid:
+            continue
+        out[vid] = (vid, title, sec_name, lec, mem_bname, mem_up)
+    return list(out.values())
+
+
 def _is_auth(user_id: int, bot_username: str) -> bool:
     if user_id == OWNER or main_db.is_admin(user_id):
         return True
@@ -682,6 +720,14 @@ async def _run_origin_engine(
                     fail_reasons.append((title, str(exc)))
                     if type(exc).__name__ == "UnsupportedStreamError":
                         missing_key_items.append((str(vid), title, sec_name, lec))
+                        # Persist so `/addkey <key>` still works after a restart.
+                        try:
+                            origin_keystore.add_missing(
+                                user_id, str(vid), title, sec_name, lec,
+                                batch_name=batch_name, upload_chat=upload_chat_id,
+                            )
+                        except Exception:
+                            pass
                 try:
                     if type(exc).__name__ == "UnsupportedStreamError":
                         # Short, 3-line message: the long "why it failed" wall is gone.
@@ -1507,20 +1553,25 @@ def register_origin_handlers(bot: Client) -> None:
             except Exception:
                 return
             key = st.get("pending_key")
-            missing = st.get("missing_keys") or []
+            missing = st.get("pending_missing") or _collect_missing(st, user_id)
             if not key or i >= len(missing):
                 await _safe_edit(msg, "Key ya lecture ab available nahi. <code>/addkey &lt;32hex&gt;</code> dobara bhejo.")
                 return
-            vid, title, sec_name, lec = missing[i]
+            vid, title, sec_name, lec, bname, up = missing[i]
             st.pop("pending_key", None)
+            st.pop("pending_missing", None)
             if not origin_keystore.set_key(vid, key):
                 await _safe_edit(msg, "❌ Key save nahi hui (32 hex chahiye).")
                 return
-            st["missing_keys"] = [x for x in missing if x[0] != vid]
+            st["missing_keys"] = [x for x in (st.get("missing_keys") or []) if x[0] != vid]
+            try:
+                origin_keystore.pop_missing(user_id, vid)
+            except Exception:
+                pass
             await _safe_edit(msg, f"✅ Key saved. {(title or vid)[:40]} ko dobara try kar raha hoon...")
-            bname = st.get("last_failed_batch") or "Selected Batch"
-            up_chat = int(st.get("last_failed_upload_chat") or msg.chat.id)
-            asyncio.create_task(_run_origin_engine(client, user_id, msg.chat.id, up_chat, [(sec_name, lec)], bname))
+            bname2 = bname or st.get("last_failed_batch") or "Selected Batch"
+            up2 = int(up or st.get("last_failed_upload_chat") or msg.chat.id)
+            asyncio.create_task(_run_origin_engine(client, user_id, msg.chat.id, up2, [(sec_name, lec)], bname2))
             return
 
         if data == "og_downloads":
@@ -1636,23 +1687,24 @@ def register_origin_handlers(bot: Client) -> None:
                     parse_mode=ParseMode.HTML,
                 )
                 return
-            missing = st.get("missing_keys") or []
+            missing = _collect_missing(st, user_id)
             if not missing:
                 await m.reply_text(
                     "Koi recent key-missing lecture nahi mila.\n"
-                    "Video id ke saath bhejo: <code>/addkey &lt;videoId&gt; &lt;32hex&gt;</code>",
+                    "Pehle wo lecture ek baar chalao, fail hote hi <code>/addkey &lt;key&gt;</code> bhejo.",
                     parse_mode=ParseMode.HTML,
                 )
                 return
             if len(missing) == 1:
-                vid, title, sec_name, lec = missing[0]
-                await _apply_key_and_retry(client, m, user_id, st, key, vid, title, sec_name, lec)
+                vid, title, sec_name, lec, bname, up = missing[0]
+                await _apply_key_and_retry(client, m, user_id, st, key, vid, title, sec_name, lec, bname, up)
                 return
             # Several missing: remember the key, let the user pick the lecture.
             st["pending_key"] = key
+            st["pending_missing"] = missing
             rows = [
                 [InlineKeyboardButton(f"{(t or vid)[:34]}", callback_data=f"og_key:{i}")]
-                for i, (vid, t, s, l) in enumerate(missing)
+                for i, (vid, t, s, l, b, u) in enumerate(missing)
             ]
             await m.reply_text(
                 f"Kis lecture ki key hai? ({len(missing)} missing)\n"
@@ -1669,19 +1721,23 @@ def register_origin_handlers(bot: Client) -> None:
             parse_mode=ParseMode.HTML,
         )
 
-    async def _apply_key_and_retry(client, m, user_id, st, key, vid, title, sec_name, lec):
+    async def _apply_key_and_retry(client, m, user_id, st, key, vid, title, sec_name, lec, batch_name="", up_chat=0):
         if not origin_keystore.set_key(vid, key):
             await m.reply_text("❌ Key save nahi hui. 32 hex characters honi chahiye.")
             return
         st["missing_keys"] = [x for x in (st.get("missing_keys") or []) if x[0] != vid]
         st.pop("pending_key", None)
+        try:
+            origin_keystore.pop_missing(user_id, vid)
+        except Exception:
+            pass
         await m.reply_text(
             f"✅ Key saved. <b>{html.escape((title or vid)[:40])}</b> ko dobara try kar raha hoon...",
             parse_mode=ParseMode.HTML,
         )
-        bname = st.get("last_failed_batch") or "Selected Batch"
-        up_chat = int(st.get("last_failed_upload_chat") or m.chat.id)
-        asyncio.create_task(_run_origin_engine(client, user_id, m.chat.id, up_chat, [(sec_name, lec)], bname))
+        bname = batch_name or st.get("last_failed_batch") or "Selected Batch"
+        up = int(up_chat or st.get("last_failed_upload_chat") or m.chat.id)
+        asyncio.create_task(_run_origin_engine(client, user_id, m.chat.id, up, [(sec_name, lec)], bname))
 
     async def cmd_delkey(client: Client, m: Message) -> None:
         me = await _get_bot_me(client)

@@ -8,6 +8,7 @@ Covers:
 - _decrypt_m3u8 succeeds with a saved key and raises UnsupportedStreamError
   (clean skip) when the portal key is unsupported and no key is saved
 """
+import importlib
 import os
 import sys
 import tempfile
@@ -173,6 +174,81 @@ class DecryptWithSavedKeyTests(unittest.TestCase):
                 )
         finally:
             os.unlink(out.name)
+
+
+class MissingKeyStoreTests(unittest.TestCase):
+    """Persisted key-missing lecture records survive a restart (local backend)."""
+
+    def setUp(self):
+        self._tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        self._tmp.close()
+        os.unlink(self._tmp.name)
+        origin_keystore._MISSING_LOCAL_PATH = self._tmp.name
+        self._orig_coll = origin_keystore._missing_coll
+        origin_keystore._missing_coll = lambda: None
+
+    def tearDown(self):
+        origin_keystore._missing_coll = self._orig_coll
+        try:
+            os.unlink(self._tmp.name)
+        except OSError:
+            pass
+
+    def test_add_list_pop(self):
+        lec = {"title": "RC & CR Marathon", "id": "abc"}
+        self.assertTrue(origin_keystore.add_missing(
+            101, "6A8A754779C72E75DD9BE079", "RC & CR Marathon", "Sec1", lec,
+            batch_name="CLAT27", upload_chat=-1001,
+        ))
+        got = origin_keystore.list_missing(101)
+        self.assertEqual(len(got), 1)
+        rec = got[0]
+        self.assertEqual(rec["vid"], "6a8a754779c72e75dd9be079")  # normalised
+        self.assertEqual(rec["lec"], lec)
+        self.assertEqual(rec["batch_name"], "CLAT27")
+        self.assertEqual(rec["upload_chat"], -1001)
+        # other users isolated
+        self.assertEqual(origin_keystore.list_missing(999), [])
+        # pop clears it
+        self.assertTrue(origin_keystore.pop_missing(101, "6a8a754779c72e75dd9be079"))
+        self.assertEqual(origin_keystore.list_missing(101), [])
+        self.assertFalse(origin_keystore.pop_missing(101, "6a8a754779c72e75dd9be079"))
+
+    def test_upsert_same_vid(self):
+        origin_keystore.add_missing(5, "vidZ", "old", "s", {"n": 1})
+        origin_keystore.add_missing(5, "vidZ", "new", "s", {"n": 2})
+        got = origin_keystore.list_missing(5)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["title"], "new")
+        self.assertEqual(got[0]["lec"], {"n": 2})
+
+    def test_order_latest_last(self):
+        origin_keystore.add_missing(7, "v1", "first", "s", {})
+        origin_keystore.add_missing(7, "v2", "second", "s", {})
+        got = origin_keystore.list_missing(7)
+        self.assertEqual([r["vid"] for r in got], ["v1", "v2"])
+
+    def test_survives_restart(self):
+        lec = {"title": "Locked Lecture", "playlist": "x.m3u8"}
+        origin_keystore.add_missing(
+            42, "DEADBEEFDEADBEEF", "Locked Lecture", "Section A", lec,
+            batch_name="Batch1", upload_chat=-100500,
+        )
+        # Simulate a bot restart: reload the module from scratch, pointing it at
+        # the same on-disk file via the env var, with Mongo still forced off.
+        os.environ["ORIGIN_MISSING_FILE"] = self._tmp.name
+        try:
+            reloaded = importlib.reload(origin_keystore)
+            reloaded._missing_coll = lambda: None
+            got = reloaded.list_missing(42)
+            self.assertEqual(len(got), 1)
+            self.assertEqual(got[0]["vid"], "deadbeefdeadbeef")
+            self.assertEqual(got[0]["lec"], lec)
+            self.assertEqual(got[0]["batch_name"], "Batch1")
+            self.assertEqual(got[0]["upload_chat"], -100500)
+        finally:
+            os.environ.pop("ORIGIN_MISSING_FILE", None)
+            importlib.reload(origin_keystore)  # restore default module state
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ import json
 import os
 import re
 import threading
+import time
 from typing import Optional
 
 HEX32_RE = re.compile(r"^[0-9a-fA-F]{32}$")
@@ -190,3 +191,142 @@ def import_text(text: str) -> dict[str, int]:
             data.update(batch)
             _save_local(data)
     return {"added": added, "updated": updated, "skipped": skipped}
+
+
+# ---------------------------------------------------------------------------
+# Persistent "key-missing lecture" records.
+#
+# When an Origin lecture fails because no plain key is saved, we remember just
+# enough to retry it later when the user sends `/addkey <key>`. These records
+# must survive a bot restart, so they use the same Mongo-or-local backend as the
+# key store above: Mongo collection `origin_missing_keys` when connected, else a
+# local JSON file (ORIGIN_MISSING_FILE, default origin_missing_keys.json).
+#
+# A record is JSON-serializable: {uid, vid, title, sec_name, lec, batch_name,
+# upload_chat, ts}. `lec` is the lecture dict the engine needs to retry. Records
+# are kept per user and bounded; the latest one is what a bare `/addkey <key>`
+# applies to.
+# ---------------------------------------------------------------------------
+
+_MISSING_LOCAL_PATH = (
+    os.getenv("ORIGIN_MISSING_FILE") or "origin_missing_keys.json"
+).strip() or "origin_missing_keys.json"
+_MAX_MISSING_PER_USER = 50
+
+
+def _missing_coll():
+    """Return the `origin_missing_keys` Mongo collection, or None on local fallback."""
+    try:
+        from db import db as main_db
+        mdb = getattr(main_db, "db", None)
+        if mdb is not None:
+            return mdb["origin_missing_keys"]
+    except Exception:
+        pass
+    return None
+
+
+def _load_missing_local() -> dict:
+    try:
+        with open(_MISSING_LOCAL_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+    return {}
+
+
+def _save_missing_local(data: dict) -> None:
+    tmp = _MISSING_LOCAL_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, default=str)
+    os.replace(tmp, _MISSING_LOCAL_PATH)
+
+
+def add_missing(
+    user_id,
+    video_id: str,
+    title: str = "",
+    sec_name: str = "",
+    lec=None,
+    batch_name: str = "",
+    upload_chat=0,
+) -> bool:
+    """Remember a key-missing lecture for this user so `/addkey <key>` can retry
+    it after a restart. Upserts by (user_id, vid). Returns False on a bad vid."""
+    vid = _norm_vid(video_id)
+    if not vid:
+        return False
+    uid = str(user_id)
+    rec = {
+        "uid": uid,
+        "vid": vid,
+        "title": str(title or ""),
+        "sec_name": str(sec_name or ""),
+        "lec": lec if isinstance(lec, dict) else {},
+        "batch_name": str(batch_name or ""),
+        "upload_chat": int(upload_chat or 0),
+        "ts": int(time.time()),
+    }
+    with _lock:
+        coll = _missing_coll()
+        if coll is not None:
+            try:
+                coll.update_one({"uid": uid, "vid": vid}, {"$set": rec}, upsert=True)
+                return True
+            except Exception:
+                pass
+        data = _load_missing_local()
+        lst = [r for r in data.get(uid, []) if r.get("vid") != vid]
+        lst.append(rec)
+        data[uid] = lst[-_MAX_MISSING_PER_USER:]
+        _save_missing_local(data)
+        return True
+
+
+def list_missing(user_id) -> list:
+    """Return this user's persisted key-missing records, oldest first (latest last)."""
+    uid = str(user_id)
+    with _lock:
+        coll = _missing_coll()
+        if coll is not None:
+            try:
+                return sorted(
+                    (dict(d) for d in coll.find({"uid": uid})),
+                    key=lambda r: r.get("ts", 0),
+                )
+            except Exception:
+                pass
+        return list(_load_missing_local().get(uid, []))
+
+
+def pop_missing(user_id, video_id: str) -> bool:
+    """Remove a persisted record once its key is saved. Returns True if removed."""
+    vid = _norm_vid(video_id)
+    if not vid:
+        return False
+    uid = str(user_id)
+    removed = False
+    with _lock:
+        coll = _missing_coll()
+        if coll is not None:
+            try:
+                if coll.delete_one({"uid": uid, "vid": vid}).deleted_count > 0:
+                    removed = True
+            except Exception:
+                pass
+        data = _load_missing_local()
+        lst = data.get(uid)
+        if lst:
+            new = [r for r in lst if r.get("vid") != vid]
+            if len(new) != len(lst):
+                removed = True
+            if new:
+                data[uid] = new
+            else:
+                data.pop(uid, None)
+            _save_missing_local(data)
+    return removed
