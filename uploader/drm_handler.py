@@ -348,6 +348,43 @@ def _file_title(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _mpd_looks_drm(url, timeout=12):
+    """Detect Widevine/PlayReady DRM in a DASH manifest by READING it only.
+    Never decrypts and never extracts a key. Returns True only when the
+    manifest clearly declares DRM ContentProtection; returns False for a plain
+    stream, a non-.mpd URL, a non-200 response, or any error (so a reachable
+    clear stream is never skipped by mistake)."""
+    try:
+        low = (url or "").lower()
+        if ".mpd" not in low:
+            return False
+        r = requests.get(
+            url,
+            timeout=timeout,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            },
+        )
+        if r.status_code != 200 or not r.text:
+            return False
+        body = r.text.lower()
+        if "contentprotection" not in body:
+            return False
+        markers = (
+            "urn:uuid:edef8ba9",             # Widevine
+            "urn:uuid:9a04f079",             # PlayReady
+            "urn:mpeg:dash:mp4protection",   # generic cenc protection scheme
+            "cenc:pssh",
+            "<pssh",
+            "widevine",
+            "playready",
+        )
+        return any(mk in body for mk in markers)
+    except Exception:
+        return False
+
+
 def _pipeline_kind(url, appx_flags=(), mpd=None, keys_string=""):
     """Which link types upload in the background while the next link downloads:
     'pdf' (plain PDF branch), 'video' (the last, general video branch), or None.
@@ -758,7 +795,8 @@ async def drm_handler(bot: Client, m: Message):
 
         
     failed_count = 0
-    count =int(raw_text)    
+    drm_skipped = []
+    count =int(raw_text)
     arg = int(raw_text)
     _task_user = m.chat.id
     globals.start_task(_task_user)
@@ -2462,7 +2500,19 @@ async def drm_handler(bot: Client, m: Message):
                     prog = None
                     prog1 = None
                     success = False
-                    
+
+                    # DRM .mpd: detect up front and skip cleanly. Never attempt a
+                    # download or any key extraction; one clear line, listed in the
+                    # final summary. No retry loop.
+                    if ".mpd" in url.lower() and not keys_string and await asyncio.to_thread(_mpd_looks_drm, url):
+                        drm_skipped.append(name1)
+                        try:
+                            await bot.send_message(channel_id, f"<b>{str(count).zfill(3)}) {name1}</b>\n🔒 DRM video, skip", disable_web_page_preview=True)
+                        except Exception:
+                            pass
+                        count += 1
+                        continue
+
                     for attempt in range(1, 4):  # 3 attempts
                         try:
                             # Cleanup before retrying (if not first attempt)
@@ -2603,8 +2653,16 @@ async def drm_handler(bot: Client, m: Message):
         globals.processing_request = False
         globals.finish_task(_task_user)
 
-    success_count = len(links) - failed_count
+    success_count = len(links) - failed_count - len(drm_skipped)
     video_count = v2_count + mpd_count + m3u8_count + yt_count + drm_count + zip_count + other_count
+    if drm_skipped:
+        _sk_list = "\n".join(f"• {_html.escape(str(t))}" for t in drm_skipped[:50])
+        if len(drm_skipped) > 50:
+            _sk_list += f"\n… +{len(drm_skipped) - 50} more"
+        try:
+            await bot.send_message(channel_id, f"<b>🔒 DRM videos skipped: {len(drm_skipped)}</b>\n<blockquote expandable>{_sk_list}</blockquote>", disable_web_page_preview=True)
+        except Exception:
+            pass
     if m.document:
         if raw_text7 == "/d":
             await bot.send_message(channel_id, f"<b>-┈━═.•°✅ Completed ✅°•.═━┈-</b>\n<blockquote><b>🎯Batch Name : {b_name}</b></blockquote>\n<blockquote>🔗 Total URLs: {len(links)} \n┃   ┠🔴 Total Failed URLs: {failed_count}\n┃   ┠🟢 Total Successful URLs: {success_count}\n┃   ┃   ┠🎥 Total Video URLs: {video_count}\n┃   ┃   ┠📄 Total PDF URLs: {pdf_count}\n┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>\n")

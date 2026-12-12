@@ -525,7 +525,10 @@ async def download_video(url, cmd, name, check_duration=True):
     # Use --concurrent-fragments for HLS (faster native parallel download)
     # and aria2c (only if installed) for non-HLS single-file downloads
     is_hls = any(ext in url.lower() for ext in [".m3u8", "master.m3u8", "playlist.m3u8"])
-    use_aria = (not is_hls) and bool(shutil.which("aria2c"))
+    is_dash = ".mpd" in url.lower()
+    # DASH (.mpd) must use yt-dlp's native fragment downloader; aria2c as an
+    # external downloader cannot enumerate a manifest's segments and fails.
+    use_aria = (not is_hls) and (not is_dash) and bool(shutil.which("aria2c"))
     if use_aria:
         download_cmd = f'{cmd} -R 10 --fragment-retries 15 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 16 -k 1M -s 16" --no-check-certificates'
     else:
