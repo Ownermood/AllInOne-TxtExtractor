@@ -223,7 +223,9 @@ def _split_topic(raw_title, name1):
             if text.rstrip().endswith(marker):
                 text = text.rstrip()[:-(len(marker))]
                 break
-        return text.strip()
+        # Drop the leftover title/URL separator (and any punctuation left after a
+        # [Pass: …] or *key was removed) so the caption title never ends in ":".
+        return text.strip().rstrip(" :：-–—|·•").strip()
 
     # Rule: Only extract topic if filename starts with ( or [
     if clean_title.startswith("(") or clean_title.startswith("["):
@@ -334,7 +336,7 @@ def _clat_caption(count, title, topic_name, batch):
     if topic_name and topic_name != "Untitled":
         parts.append(f"<b>Topic:</b> {_html.escape(str(topic_name).strip()[:150])}")
     parts.append(f"<b>Batch:</b> {_html.escape(str(batch or '').replace('**', '').strip()[:200])}")
-    parts.append(f'<b>Extracted By:</b> <a href="{_html.escape(link, quote=True)}">➥ 🌷 {_html.escape(by)} 🌷</a>')
+    parts.append(f'<b>Extracted By:</b> <a href="{_html.escape(link, quote=True)}">➥ 🌷 <b>{_html.escape(by)}</b> 🌷</a>')
     return "\n\n".join(parts)
 
 
@@ -1445,6 +1447,8 @@ async def drm_handler(bot: Client, m: Message):
                                             if v_name.rstrip().endswith(marker):
                                                 v_name = v_name.rstrip()[:-(len(marker))].strip()
                                                 break
+                                        # Drop leftover separator/punctuation so the title never ends in ":"
+                                        v_name = v_name.rstrip(" :：-–—|·•").strip()
                                     else:
                                         t_name = "Untitled"
                                         v_name = name1
