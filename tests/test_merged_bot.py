@@ -782,6 +782,30 @@ class TestCompatAndDatabase(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_user_settings_persist_per_user(self):
+        import db as rootdb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "bot.json")
+            d = rootdb.LocalFallbackDatabase(p)
+            self.assertEqual(d.get_user_settings(50001), {})
+            d.save_user_setting(50001, "quality", "720p")
+            d.save_user_setting(50001, "thumb", "/d")
+            d.save_user_setting(50002, "quality", "1080p")
+            # Reload from disk: settings survive a restart and stay per-user.
+            d2 = rootdb.LocalFallbackDatabase(p)
+            self.assertEqual(d2.get_user_settings(50001), {"quality": "720p", "thumb": "/d"})
+            self.assertEqual(d2.get_user_settings(50002), {"quality": "1080p"})
+            self.assertEqual(d2.get_user_settings(50003), {})
+
+    def test_settings_persistence_wired_into_uploader(self):
+        with open("Extractor/modules/uploader_hub.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("_save_user_setting", src)
+        self.assertIn("_load_user_settings", src)
+        # Tokens must never be persisted (credentials stay session-only).
+        self.assertNotIn("cptoken", src.split("_PERSIST_KEYS")[1].split(")")[0])
+
     def test_eval_refuses_without_owner_and_logs_no_channel(self):
         with open("Extractor/modules/eval.py", "r", encoding="utf-8") as f:
             src = f.read()

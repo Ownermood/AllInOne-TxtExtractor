@@ -118,6 +118,38 @@ def build_settings_markup() -> InlineKeyboardMarkup:
     ])
 
 
+# Per-user uploader settings persisted in the bot DB (Mongo or local json fallback),
+# so each user keeps their own settings and they survive a restart. Platform tokens
+# are intentionally NOT persisted (credentials stay session-only).
+_PERSIST_KEYS = (
+    "quality", "res", "raw_text2", "caption", "endfilename",
+    "thumb", "vidwatermark", "topic", "CR", "CR_LINK",
+)
+
+
+def _load_user_settings(user_id) -> None:
+    """Apply a user's saved uploader settings onto the active globals (no-op if none)."""
+    if up_globals is None or uploader_db is None or not user_id:
+        return
+    try:
+        saved = uploader_db.get_user_settings(user_id)
+    except Exception:
+        return
+    for key, val in (saved or {}).items():
+        if key in _PERSIST_KEYS:
+            setattr(up_globals, key, val)
+
+
+def _save_user_setting(user_id, key, value) -> None:
+    """Persist one uploader setting for a user (best-effort)."""
+    if uploader_db is None or not user_id or key not in _PERSIST_KEYS:
+        return
+    try:
+        uploader_db.save_user_setting(user_id, key, value)
+    except Exception:
+        pass
+
+
 def build_settings_text() -> str:
     if up_globals is None:
         return "⚙️ **Uploader Settings** — Uploader runtime settings are currently unavailable."
@@ -155,12 +187,14 @@ async def _edit_or_reply(cb: CallbackQuery, text: str, reply_markup=None):
 # ── Settings Command & Callbacks ──────────────────────────────────────────────
 @app.on_message(filters.command(["settings"]) & filters.private)
 async def settings_command(_: Client, m: Message):
+    _load_user_settings(m.from_user.id if m.from_user else 0)
     await m.reply_text(build_settings_text(), reply_markup=build_settings_markup())
 
 
 @app.on_callback_query(filters.regex("^setttings$"), group=-1)
 async def settings_callback(_: Client, cb: CallbackQuery):
     await _safe_answer(cb)
+    _load_user_settings(cb.from_user.id if cb.from_user else 0)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
 
@@ -236,6 +270,10 @@ async def set_quality_cb(_: Client, cb: CallbackQuery):
         up_globals.raw_text2 = raw_q
         up_globals.quality = label
         up_globals.res = res
+    uid = cb.from_user.id if cb.from_user else 0
+    _save_user_setting(uid, "raw_text2", raw_q)
+    _save_user_setting(uid, "quality", label)
+    _save_user_setting(uid, "res", res)
     await _safe_answer(cb, f"✅ Quality set to {label}", show_alert=True)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
@@ -252,6 +290,7 @@ async def caption_style_cb(client: Client, cb: CallbackQuery):
     val = (reply.text or "/cc1").strip()
     if up_globals is not None:
         up_globals.caption = val
+    _save_user_setting(cb.from_user.id if cb.from_user else 0, "caption", val)
     await prompt.edit_text(f"✅ Caption style updated to `{val}`.")
 
 
@@ -267,6 +306,7 @@ async def filename_suffix_cb(client: Client, cb: CallbackQuery):
     val = (reply.text or "/d").strip()
     if up_globals is not None:
         up_globals.endfilename = val
+    _save_user_setting(cb.from_user.id if cb.from_user else 0, "endfilename", val)
     await prompt.edit_text(f"✅ Filename suffix updated to `{val}`.")
 
 
@@ -286,6 +326,7 @@ async def video_thumb_cb(client: Client, cb: CallbackQuery):
         val = (reply.text or "/d").strip()
     if up_globals is not None:
         up_globals.thumb = val
+    _save_user_setting(cb.from_user.id if cb.from_user else 0, "thumb", val)
     await prompt.edit_text(f"✅ Video thumbnail updated to `{val}`.")
 
 
@@ -304,13 +345,17 @@ async def add_credit_cb(client: Client, cb: CallbackQuery):
     if reply is None:
         return
     raw = (reply.text or "").strip()
+    uid = cb.from_user.id if cb.from_user else 0
     if up_globals is not None and raw:
         if "|" in raw:
             name, link = [p.strip() for p in raw.split("|", 1)]
             up_globals.CR = name
             up_globals.CR_LINK = link
+            _save_user_setting(uid, "CR", name)
+            _save_user_setting(uid, "CR_LINK", link)
         else:
             up_globals.CR = raw
+            _save_user_setting(uid, "CR", raw)
     await prompt.edit_text(f"✅ Credit updated to `{up_globals.CR if up_globals else raw}`.")
 
 
@@ -349,6 +394,7 @@ async def video_watermark_cb(client: Client, cb: CallbackQuery):
     val = (reply.text or "/d").strip()
     if up_globals is not None:
         up_globals.vidwatermark = val
+    _save_user_setting(cb.from_user.id if cb.from_user else 0, "vidwatermark", val)
     await prompt.edit_text(f"✅ Video watermark set to `{val}`.")
 
 
@@ -359,9 +405,12 @@ async def pdf_watermark_cb(_: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^topic_command$"), group=-1)
 async def topic_toggle_cb(_: Client, cb: CallbackQuery):
+    uid = cb.from_user.id if cb.from_user else 0
     if up_globals is not None:
+        _load_user_settings(uid)
         up_globals.topic = "/no" if up_globals.topic == "/yes" else "/yes"
         state = "Enabled ✅" if up_globals.topic == "/yes" else "Disabled ❌"
+        _save_user_setting(uid, "topic", up_globals.topic)
     else:
         state = "Unavailable"
     await _safe_answer(cb, f"Auto Topic Mode: {state}", show_alert=True)
@@ -370,17 +419,23 @@ async def topic_toggle_cb(_: Client, cb: CallbackQuery):
 
 @app.on_callback_query(filters.regex("^resset_command$"), group=-1)
 async def reset_settings_cb(_: Client, cb: CallbackQuery):
+    uid = cb.from_user.id if cb.from_user else 0
     if up_globals is not None:
-        up_globals.caption = "/cc1"
-        up_globals.endfilename = "/d"
-        up_globals.thumb = "/d"
-        up_globals.CR = config.CREDIT
-        up_globals.CR_LINK = config.CREDIT_LINK
-        up_globals.vidwatermark = "/d"
-        up_globals.raw_text2 = "480"
-        up_globals.quality = "480p"
-        up_globals.res = "854x480"
-        up_globals.topic = "/yes"
+        _defaults = {
+            "caption": "/cc1",
+            "endfilename": "/d",
+            "thumb": "/d",
+            "CR": config.CREDIT,
+            "CR_LINK": config.CREDIT_LINK,
+            "vidwatermark": "/d",
+            "raw_text2": "480",
+            "quality": "480p",
+            "res": "854x480",
+            "topic": "/yes",
+        }
+        for _k, _v in _defaults.items():
+            setattr(up_globals, _k, _v)
+            _save_user_setting(uid, _k, _v)
     await _safe_answer(cb, "🔄 Uploader settings reset to defaults!", show_alert=True)
     await _edit_or_reply(cb, build_settings_text(), reply_markup=build_settings_markup())
 
@@ -652,6 +707,10 @@ async def call_drm_handler(bot: Client, m: Message):
                 "🔒 Downloading is available to premium members only. Contact the owner for access."
             )
         return
+
+    # Load this user's persisted settings so the job uses their own quality /
+    # thumbnail / caption / watermark (the DRM path runs one request at a time).
+    _load_user_settings(user_id)
 
     try:
         LOGGER.info("Starting DRM uploader for chat=%s (%s)", m.chat.id, "txt-doc" if m.document else "direct-url")

@@ -541,6 +541,28 @@ class Database:
             print(f"{Fore.RED}Error saving topic thread: {str(e)}{Style.RESET_ALL}")
             return False
 
+    def get_user_settings(self, user_id: int) -> dict:
+        """Return a user's saved uploader settings (empty dict if none)."""
+        try:
+            doc = self.db['user_settings'].find_one({'_id': int(user_id)})
+            return dict(doc.get('settings', {})) if doc else {}
+        except Exception as e:
+            print(f"{Fore.RED}Error getting user settings: {str(e)}{Style.RESET_ALL}")
+            return {}
+
+    def save_user_setting(self, user_id: int, key: str, value) -> bool:
+        """Persist a single uploader setting for one user (survives restart)."""
+        try:
+            self.db['user_settings'].update_one(
+                {'_id': int(user_id)},
+                {'$set': {f'settings.{key}': value, 'updated_at': datetime.now()}},
+                upsert=True,
+            )
+            return True
+        except Exception as e:
+            print(f"{Fore.RED}Error saving user setting: {str(e)}{Style.RESET_ALL}")
+            return False
+
     def get_all_topics(self, bot_username: str, channel_id: int) -> List[dict]:
         """
         Get all topics for a specific channel
@@ -634,6 +656,16 @@ class LocalFallbackDatabase:
                 self._json.dump(self._data, f, indent=2, default=str)
         except Exception:
             pass
+
+    def get_user_settings(self, user_id: int) -> dict:
+        with self._lock:
+            return dict(self._data["settings"].get(str(user_id), {}))
+
+    def save_user_setting(self, user_id: int, key: str, value) -> bool:
+        with self._lock:
+            self._data["settings"].setdefault(str(user_id), {})[key] = value
+            self._save()
+        return True
 
     def is_admin(self, user_id: int) -> bool:
         try:
