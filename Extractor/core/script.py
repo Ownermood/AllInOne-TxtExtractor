@@ -8,51 +8,51 @@ IMG = [
 ]
 
 START_TXT = """
-✨ **All-in-One TXT Downloader & TXT Uploader**
+✨ **All-in-One TXT Extractor & Uploader**
 ━━━━━━━━━━━━━━━━━━━━━━━
 👋 Welcome, **{}**
 🛡️ Role: **{}**
 
-<blockquote>Dono tools bilkul alag-alag sections me hain taaki koi confusion na ho:</blockquote>
+<blockquote>Two separate tools, kept apart so nothing gets mixed up:</blockquote>
 
-• **📥 TXT Downloader (Extractor)** — Coaching apps se `.txt` file nikalo (Login & No-Login dono)
-• **🎬 TXT Uploader & DRM** — `.txt` file se videos/PDFs download & Telegram par upload karo
+• **📥 Extractor** — pull a course `.txt` from coaching apps (login & no-login)
+• **📤 Upload** — turn a `.txt` into videos/PDFs and send them to Telegram
 
-👇 **Apna section select karo:**
+👇 **Pick a section:**
 """
 
 START_EXTRACTOR_TXT = """
-📥 **TXT DOWNLOADER (EXTRACTOR) BOT**
+📥 **EXTRACTOR BOT**
 ━━━━━━━━━━━━━━━━━━━━━━━
 👋 Welcome, **{}**
 🛡️ Role: **{}**
 
-<blockquote>Sirf course `.txt` extraction mode active hai — Login, No-Login, AppX 1000+ Directory, Find API, aur Origin/Graphy.</blockquote>
+<blockquote>Extractor mode only — login, no-login, AppX 1000+ directory, Find API, and Origin / Graphy.</blockquote>
 
 👇 **Select extraction mode:**
 """
 
 START_UPLOADER_TXT = """
-🎬 **TXT UPLOADER & DRM BOT**
+📤 **UPLOAD BOT**
 ━━━━━━━━━━━━━━━━━━━━━━━
 👋 Welcome, **{}**
 🛡️ Role: **{}**
 
-<blockquote>Sirf `.txt` uploader mode active hai — koi bhi `.txt` file ya direct link bhejo, bot DRM videos/PDFs download karke upload karega.</blockquote>
+<blockquote>Upload mode only — send any `.txt` file or a direct link and the bot downloads the videos/PDFs (DRM handled) and uploads them.</blockquote>
 
-👇 **Uploader controls:**
+👇 **Upload controls:**
 """
 
 DOWNLOADER_HUB_TXT = """
-📥 **EXTRACT TXT**
+📥 **EXTRACTOR**
 ━━━━━━━━━━━━━━━━━━━━━━━
-<blockquote>Course ka `.txt` yahan se nikalo. Jo chahiye wo chuno:</blockquote>
+<blockquote>Pull a course `.txt` from here. Pick what you need:</blockquote>
 
 • **🔥 Popular Apps** — AppX, PW, Classplus, CW, Adda, StudyIQ, KD, Utkarsh, Khan & more
-• **📚 All Coaching (A–Z)** — 49 coaching apps ki list
+• **📚 All Coaching (A–Z)** — list of 49 coaching apps
 • **🔐 Origin / Graphy** — Graphy / Origin courses
-• **🔓 No-Login** — PW / AppX / ClassPlus bina login
-• **🔍 Find AppX API** — Kisi bhi AppX app ka API host dhundo
+• **🔓 No-Login** — PW / AppX / ClassPlus without login
+• **🔍 Find AppX API** — find any AppX app's API host
 """
 
 EXTRACTORS_HUB_TXT = """
@@ -99,7 +99,7 @@ APPX_VERSION_TXT = """
 """
 
 UPLOADER_MENU_TXT = """
-🎬 **TXT UPLOADER & DRM ENGINE**
+📤 **UPLOAD**
 ━━━━━━━━━━━━━━━━━━━━━━━
 <blockquote>Send any <b>.txt file</b> or <b>direct video/PDF URL</b> in this chat to auto-download & upload with DRM decryption, custom thumbnail, watermark & auto-topic sorting.</blockquote>
 

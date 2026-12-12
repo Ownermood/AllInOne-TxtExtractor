@@ -443,10 +443,10 @@ class TestStaticIntegrity(unittest.TestCase):
         try:
             config.BOT_MODE = "extractor"
             self.assertIs(start_mod._main_kb(-1), start_mod.EXTRACTOR_ONLY_KB)
-            self.assertIn("TXT DOWNLOADER", start_mod._start_text("User", "Member"))
+            self.assertIn("EXTRACTOR BOT", start_mod._start_text("User", "Member"))
             config.BOT_MODE = "uploader"
             self.assertIs(start_mod._main_kb(-1), start_mod.UPLOADER_ONLY_KB)
-            self.assertIn("TXT UPLOADER", start_mod._start_text("User", "Member"))
+            self.assertIn("UPLOAD BOT", start_mod._start_text("User", "Member"))
             config.BOT_MODE = "all"
             self.assertIs(start_mod._main_kb(-1), start_mod.MAIN_MENU_KB)
         finally:

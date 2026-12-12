@@ -57,8 +57,8 @@ def _is_admin(user_id: int) -> bool:
 
 # ── Pre-built Modern Inline Keyboards (Cleanly Separated: Downloader vs Uploader) ─
 _MAIN_MENU_ROWS = [
-    [InlineKeyboardButton("📥 Extract TXT", callback_data="menu_downloader_hub_")],
-    [InlineKeyboardButton("🎬 Upload & DRM", callback_data="menu_uploader_")],
+    [InlineKeyboardButton("📥 Extractor", callback_data="menu_downloader_hub_")],
+    [InlineKeyboardButton("📤 Upload", callback_data="menu_uploader_")],
     [
         InlineKeyboardButton("📨 Tools", callback_data="menu_tools_"),
         InlineKeyboardButton("📖 Help", callback_data="menu_az_"),
