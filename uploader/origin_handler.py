@@ -334,7 +334,7 @@ def _clean_by(raw: Any) -> str:
 
 def _format_caption(index: int, title: str, topic: str, batch_name: str, prefs: dict[str, Any]) -> str:
     seq = f"{max(1, int(index)):03d}"
-    clean_title = html.escape((title or "Untitled Lecture").strip())
+    clean_title = html.escape((title or "Untitled Lecture").strip().rstrip(" :：-–—|·•").strip() or "Untitled Lecture")
     clean_topic = html.escape((topic or clean_title).strip())
     clean_batch = html.escape((batch_name or "Course Batch").strip())
     clean_by = html.escape(_clean_by(prefs.get("extracted_by")))
@@ -344,7 +344,7 @@ def _format_caption(index: int, title: str, topic: str, batch_name: str, prefs: 
         f"<b>Title:</b> {clean_title}\n\n"
         f"<b>Topic:</b> {clean_topic}\n\n"
         f"<b>Batch:</b> {clean_batch}\n\n"
-        f'<b>Extracted By:</b> <a href="{clean_url}">➥ 🌷 {clean_by} 🌷</a>'
+        f'<b>Extracted By:</b> <a href="{clean_url}">➥ 🌷 <b>{clean_by}</b> 🌷</a>'
     )
 
 
