@@ -52,8 +52,12 @@ from base64 import b64encode, b64decode
 
 @bot.on_message(filters.command(["cpd"]))
 async def account_login(bot: Client, m: Message):
-    editable = await m.reply_text("Send txt file**")
+    editable = await m.reply_text("📄 Send the TXT file (or /done to cancel)")
     input: Message = await bot.listen(editable.chat.id)
+    # A command or plain text instead of a file means "cancel", not a crash.
+    if not getattr(input, "document", None):
+        await m.reply_text("❌ Cancelled — no TXT file was sent.")
+        return
     x = await input.download()
     await input.delete(True)
 

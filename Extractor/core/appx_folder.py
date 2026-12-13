@@ -31,6 +31,18 @@ DEFAULT_COOLDOWN = 0
 _LINK_FIELDS = ("download_link", "encrypted_links", "video_id")
 
 
+def busy_wait(retry_after, attempt):
+    """Seconds to wait after a busy reply (429 / 5xx / network error).
+
+    Exactly the server's Retry-After when it gives one (capped at 120s),
+    otherwise a short backoff: 2s, 4s, 6s ... at most 15s.
+    """
+    ra = str(retry_after or "").strip()
+    if ra.isdigit():
+        return max(1, min(int(ra), 120))
+    return min(2 * max(1, int(attempt)), 15)
+
+
 class Pacer:
     """Keeps calls at a steady pace under the server's limit.
 
@@ -96,8 +108,7 @@ async def get_json(session, url, headers, sem, tries=DEFAULT_TRIES, sleep=asynci
                 async with session.get(url, headers=headers) as resp:
                     st = resp.status
                     if st == 429 or st >= 500:
-                        ra = (resp.headers.get("Retry-After", "") or "").strip()
-                        wait = max(1, min(int(ra), 120)) if ra.isdigit() else min(2 * attempt, 15)
+                        wait = busy_wait(resp.headers.get("Retry-After", ""), attempt)
                     elif st != 200:
                         return None
                     else:
@@ -106,7 +117,7 @@ async def get_json(session, url, headers, sem, tries=DEFAULT_TRIES, sleep=asynci
                             pacer.ok()
                         return data if isinstance(data, dict) else None
         except Exception:
-            wait = min(2 * attempt, 15)
+            wait = busy_wait("", attempt)
         if attempt == tries:
             break
         if pacer:

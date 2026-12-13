@@ -6,6 +6,7 @@ import cloudscraper
 from pyrogram import filters
 from Extractor import app
 from Extractor.core import ux
+from Extractor.core.appx_folder import busy_wait
 import os
 import asyncio
 import aiohttp
@@ -73,34 +74,41 @@ async def fetch(session, url, headers):
         return {}
 
 
-async def fetch_json(session, url, headers, tries=6):
+async def fetch_json(session, url, headers, tries=10, on_wait=None):
     """GET JSON with 429/5xx backoff (honours Retry-After).
 
     Returns (data, err): data is a dict on success, or None on failure with a
     short internal `err` tag. Never surfaces the URL or raw exception text —
-    callers show a plain English message instead. This is what the subject /
-    topic walk uses so a transient rate-limit is waited out, not silently
-    turned into an empty result.
+    callers show a plain English message instead. A busy reply waits exactly
+    the server's Retry-After, or a short 2s..15s backoff (busy_wait), and
+    `on_wait(seconds)` is told so the progress card can show it.
     """
     last = "no response"
     for attempt in range(1, tries + 1):
+        wait = None
         try:
             async with session.get(url, headers=headers) as response:
                 st = response.status
                 if st == 429 or st >= 500:
-                    ra = (response.headers.get("Retry-After", "") or "").strip()
-                    wait = max(1, min(int(ra), 90)) if ra.isdigit() else min(5 * attempt, 60)
+                    wait = busy_wait(response.headers.get("Retry-After", ""), attempt)
                     last = f"HTTP {st}"
-                    await asyncio.sleep(wait)
-                    continue
-                if st != 200:
+                elif st != 200:
                     return None, f"HTTP {st}"
-                content = await response.text()
-                soup = BeautifulSoup(content, 'html.parser')
-                return json.loads(str(soup)), None
+                else:
+                    content = await response.text()
+                    soup = BeautifulSoup(content, 'html.parser')
+                    return json.loads(str(soup)), None
         except Exception:
             last = "network error"
-            await asyncio.sleep(min(3 * attempt, 30))
+            wait = busy_wait("", attempt)
+        if attempt == tries:
+            break
+        if on_wait:
+            try:
+                await on_wait(wait)
+            except Exception:
+                pass
+        await asyncio.sleep(wait)
     return None, last
 
 
@@ -805,8 +813,7 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                     _status = getattr(_resp, "status_code", 0)
                     if _status == 429:
                         # Auto-wait and resume the same batch; respect Retry-After.
-                        _ra = (_resp.headers.get("Retry-After", "") or "").strip()
-                        _wait = max(1, min(int(_ra), 90)) if _ra.isdigit() else min(15 * _attempt, 90)
+                        _wait = busy_wait(_resp.headers.get("Retry-After", ""), _attempt)
                         fetch_err = "HTTP 429 (rate limited)"
                         try:
                             await panel.edit_text(ux.card(
@@ -853,7 +860,20 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
             # (retry later) from "course genuinely has no subjects" (try folder API).
             walk_failed = False
             async with aiohttp.ClientSession() as session:
-                subs, _serr = await fetch_json(session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1", hdr1)
+                async def _busy_card(_w, _i=_idx, _n=_bname):
+                    try:
+                        await panel.edit_text(ux.card(
+                            "🎯 EXTRACTING",
+                            f"⏳ {_i}/{total_n} · {_n}\n"
+                            f"Server busy — retrying in {_w}s\n"
+                            f"✅ {done_n} · ⏭ {skip_n} · ❌ {fail_n}"
+                        ))
+                    except Exception:
+                        pass
+
+                subs, _serr = await fetch_json(
+                    session, f"{api_base}/get/allsubjectfrmlivecourseclass?courseid={raw_text2}&start=-1",
+                    hdr1, on_wait=_busy_card)
                 if subs is None:
                     walk_failed = True
                 else:
@@ -895,15 +915,19 @@ async def appex_v3_txt(app, message, api="", name="AppX"):
                         except OSError:
                             pass
             elif walk_failed:
-                # Server rate-limited/failed the walk after retries — the batch is
-                # NOT empty, we just couldn't read it. Say so plainly (no raw error).
+                # The subject list couldn't be read (busy, or this portal doesn't
+                # serve it). Folder courses like 12MTC 142 don't need it, so try the
+                # paced folder walk before giving up; only then say "busy".
                 if os.path.exists(filename1):
                     try: os.remove(filename1)
                     except OSError: pass
-                await message.reply_text(ux.card(
-                    "🎯 EXTRACTING",
-                    ux.fail(f"Couldn't read '{_bname}' right now — the app server is busy. Please try again shortly.")
-                ))
+                print(f"subject list failed for {raw_text2}: {_serr}; trying folder walk")
+                _ok = bool(await _fallback_v2(raw_text2, meta, start_time))
+                if not _ok:
+                    await message.reply_text(ux.card(
+                        "🎯 EXTRACTING",
+                        ux.fail(f"Couldn't read '{_bname}' right now — the app server is busy. Please try again shortly.")
+                    ))
             else:
                 # Valid but empty subject tree -> try the folder API once.
                 if os.path.exists(filename1):
