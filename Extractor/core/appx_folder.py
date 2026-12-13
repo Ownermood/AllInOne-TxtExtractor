@@ -13,8 +13,9 @@ What it fixes vs the old recursive gather:
 - FOLDER items are never sent to fetchVideoDetailsById.
 - Folders / items that still can't be read are counted and reported.
 
-Line building is unchanged from the old fetch_item_details (same decrypt, same
-"Title:url" / "Title:url*key" lines, PDF handling untouched).
+Line building is the old fetch_item_details (same decrypt, same "Title:url" /
+"Title:url*key" lines), with one fix: a lecture's attached class-notes PDF
+(pdf_link + pdf_encryption_key) is now added; the old code misspelled that key.
 """
 import asyncio
 
@@ -77,7 +78,10 @@ def lines_from_item(data, decrypt, decode_base64):
     if data.get("material_type") == "VIDEO":
         for pdf_num in range(1, 3):
             pdf_link = data.get(f"pdf_link{'' if pdf_num == 1 else str(pdf_num)}", "")
-            pdf_key = data.get(f"pdf{'_' if pdf_num == 1 else str(pdf_num)}_encryption_key", "")
+            # Field names: pdf_encryption_key / pdf2_encryption_key. The old code
+            # built "pdf__encryption_key" for the first one, so a lecture's
+            # class-notes PDF was never added to the TXT.
+            pdf_key = data.get("pdf_encryption_key" if pdf_num == 1 else f"pdf{pdf_num}_encryption_key", "")
             if pdf_link and pdf_key:
                 dp = decrypt(pdf_link)
                 dpk = decrypt(pdf_key)

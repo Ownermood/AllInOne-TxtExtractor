@@ -171,10 +171,17 @@ class WalkTests(unittest.TestCase):
                "pdf_link": "E(https://cdn/s.pdf)", "pdf_encryption_key": "E(abcdefg)"}
         sess = FakeSession({"parent_id=-1": [listing(pdf, vid)]})
         lines, _ = self._walk(sess)
-        # Same as the old mix.fetch_item_details: it looks up "pdf__encryption_key"
-        # (double underscore) for the first attached PDF, so a video's attached
-        # pdf_link is NOT emitted. Kept as-is on purpose (PDF handling untouched).
-        self.assertEqual(lines, ["Notes:https://cdn/n.pdf", "Class:https://cdn/v.m3u8"])
+        # A lecture's attached class-notes PDF is now emitted (old code looked up
+        # a misspelled "pdf__encryption_key" and skipped it).
+        self.assertEqual(lines, ["Notes:https://cdn/n.pdf", "Class:https://cdn/v.m3u8", "Class:https://cdn/s.pdf"])
+
+    def test_attached_pdf_with_key_and_second_pdf(self):
+        vid = {"id": 6, "Title": "Class", "material_type": "VIDEO", "download_link": "E(https://cdn/v.m3u8)",
+               "pdf_link": "E(https://cdn/s.pdf)", "pdf_encryption_key": "E(k1)",
+               "pdf_link2": "E(https://cdn/t.pdf)", "pdf2_encryption_key": "E(abcdefg)"}
+        sess = FakeSession({"parent_id=-1": [listing(vid)]})
+        lines, _ = self._walk(sess)
+        self.assertEqual(lines, ["Class:https://cdn/v.m3u8", "Class:https://cdn/s.pdf*k1", "Class:https://cdn/t.pdf"])
 
 
 if __name__ == "__main__":
