@@ -8,6 +8,7 @@ from pyrogram import filters
 import cloudscraper
 from Extractor import app
 from Extractor.core import ux
+from Extractor.core import appx_folder
 from config import PREMIUM_LOGS, join,BOT_TEXT
 import os
 import base64
@@ -162,73 +163,45 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
         else:
             progress_msg = panel
 
-        async with aiohttp.ClientSession() as session:
-            # Fetch root folder contents (429/5xx backoff; never leak raw errors/URLs)
-            j2 = None
-            _ferr = None
-            for _att in range(1, 6):
-                try:
-                    async with session.get(
-                        f"{api_base}/get/folder_contentsv2?course_id={raw_text2}&parent_id=-1",
-                        headers=hdr1
-                    ) as res2:
-                        _st = res2.status
-                        if _st == 429 or _st >= 500:
-                            _ra = (res2.headers.get("Retry-After", "") or "").strip()
-                            _w = max(1, min(int(_ra), 90)) if _ra.isdigit() else min(5 * _att, 60)
-                            _ferr = "busy"
-                            await asyncio.sleep(_w)
-                            continue
-                        if _st != 200:
-                            _ferr = "error"
-                            break
-                        j2 = await res2.json()
-                        _ferr = None
-                        break
-                except Exception:
-                    _ferr = "busy"
-                    await asyncio.sleep(min(3 * _att, 30))
+        # Walk the whole folder tree with a capped number of calls and 429/5xx
+        # backoff (see Extractor/core/appx_folder.py). The old version fired
+        # every folder + item call at once and silently dropped rate-limited
+        # ones, giving a partial TXT on big folder courses like 12MTC.
+        _last = [0.0]
 
-            if j2 is None or not j2.get("data"):
+        async def _on_progress(stats):
+            now = time.time()
+            if now - _last[0] < 5:
+                return
+            _last[0] = now
+            try:
+                await progress_msg.edit_text(ux.card(
+                    "🎯 EXTRACTING",
+                    f"📦 {sanitized_course_name}\n"
+                    + ux.working(f"📂 {stats['folders']} folders · 📄 {stats['items']} items read")
+                ))
+            except Exception:
+                pass
+
+        async with aiohttp.ClientSession() as session:
+            all_outputs, _stats = await appx_folder.walk_course(
+                session, api_base, raw_text2, hdr1, decrypt, decode_base64,
+                on_progress=_on_progress,
+            )
+            total_items = _stats["items"]
+
+            if _stats["root_failed"] or not all_outputs:
                 if own_panel:
                     await progress_msg.edit_text(ux.card("🎯 EXTRACTOR", ux.fail(
                         "Couldn't read this batch right now — the app server is busy. Please try again shortly."
-                        if _ferr else "No content found in this batch")))
+                        if _stats["root_failed"] else "No content found in this batch")))
                 return False
 
-            # Process all content
-            all_outputs = []
-            tasks = []
-            
-            if "data" in j2:
-                total_items = len(j2["data"])
-                processed = 0
-                
-                for item in j2["data"]:
-                    tasks.append(fetch_item_details(session, api_base, raw_text2, item, hdr1))
-                    if item["material_type"] == "FOLDER":
-                        tasks.append(fetch_folder_contents(session, api_base, raw_text2, item["id"], hdr1))
-                    
-                    processed += 1
-                    if processed % 5 == 0:  # Update progress every 5 items
-                        await progress_msg.edit_text(
-                            ux.card(
-                                "🎯 EXTRACTOR",
-                                ux.working(f"{processed}/{total_items} items")
-                                + f"\n📂 <code>{item.get('Title', 'Unknown')}</code>"
-                            )
-                        )
-
-            if tasks:
-                results = await asyncio.gather(*tasks)
-                for res in results:
-                    if res:
-                        all_outputs.extend(res)
-
-            if not all_outputs:
-                if own_panel:
-                    await progress_msg.edit_text(ux.card("🎯 EXTRACTOR", ux.fail("No content found in this batch")))
-                return False
+            _missed = _stats["folders_failed"] + _stats["items_failed"]
+            _missed_line = (
+                f"⚠️ Couldn't read: {_stats['folders_failed']} folders · {_stats['items_failed']} items (server busy)\n"
+                if _missed else ""
+            )
 
             # Count content types
             video_count = sum(1 for url in all_outputs if any(ext in url.lower() for ext in ['.mp4', '.m3u8', '.mpd']))
@@ -255,7 +228,8 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
                 f"📁 Total: {len(all_outputs)}\n"
                 f"🎬 Videos: {video_count}\n"
                 f"📄 PDFs: {pdf_count}\n"
-                f"🔐 Protected: {encrypted_count}\n\n"
+                f"🔐 Protected: {encrypted_count}\n"
+                + _missed_line + "\n"
                 f"🚀 Extracted by: {ux.credit_link()}"
             )
 
