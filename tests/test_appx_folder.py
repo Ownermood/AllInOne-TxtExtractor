@@ -79,6 +79,21 @@ async def _nosleep(_):
     return None
 
 
+class VClock:
+    """Virtual time: sleep() just records and advances the clock."""
+
+    def __init__(self):
+        self.t = 0.0
+        self.waits = []
+
+    def now(self):
+        return self.t
+
+    async def sleep(self, s):
+        self.waits.append(s)
+        self.t += s
+
+
 def listing(*items):
     return _Resp(200, {"status": 200, "data": list(items)})
 
@@ -96,8 +111,11 @@ def run(coro):
 
 
 class WalkTests(unittest.TestCase):
-    def _walk(self, sess, **kw):
-        return run(af.walk_course(sess, "https://x.api", "142", {}, dec, b64, sleep=_nosleep, **kw))
+    def _walk(self, sess, vc=None, **kw):
+        vc = vc or VClock()
+        kw.setdefault("pace", 0)
+        return run(af.walk_course(sess, "https://x.api", "142", {}, dec, b64,
+                                  sleep=vc.sleep, clock=vc.now, **kw))
 
     def test_tree_uses_listing_links_and_keeps_order(self):
         sess = FakeSession({
@@ -115,20 +133,18 @@ class WalkTests(unittest.TestCase):
         # folders are never sent to fetchVideoDetailsById.
         self.assertFalse(any("fetchVideoDetailsById" in c for c in sess.calls))
 
-    def test_429_is_waited_out_not_dropped(self):
+    def test_429_waits_exactly_retry_after_then_retries_in_place(self):
         busy = _Resp(429, None, {"Retry-After": "2"})
         sess = FakeSession({
             "parent_id=-1": [busy, busy, listing(video(1, "A", "https://cdn/a.m3u8"))],
         })
-        waits = []
-
-        async def rec(s):
-            waits.append(s)
-
-        lines, st = run(af.walk_course(sess, "https://x.api", "142", {}, dec, b64, sleep=rec))
+        vc = VClock()
+        lines, st = self._walk(sess, vc)
         self.assertEqual(lines, ["A:https://cdn/a.m3u8"])
-        self.assertEqual(waits, [2, 2])
+        self.assertEqual(vc.waits, [2, 2])
         self.assertFalse(st["root_failed"])
+        self.assertEqual(st["busy_events"], 2)
+        self.assertEqual(st["retry_round"], 0)
 
     def test_item_without_link_uses_detail_call_with_key(self):
         bare = {"id": 7, "Title": "Enc", "material_type": "VIDEO"}
@@ -183,9 +199,9 @@ class WalkTests(unittest.TestCase):
         lines, _ = self._walk(sess)
         self.assertEqual(lines, ["Class:https://cdn/v.m3u8", "Class:https://cdn/s.pdf*k1", "Class:https://cdn/t.pdf"])
 
-    def test_busy_folder_is_reread_later_in_its_place(self):
-        # Folder 2 stays busy through get_json's 6 tries, then answers after
-        # the cool-down. Its lectures must land between A and C, not at the end.
+    def test_busy_folder_retried_inline_in_its_place_no_long_pause(self):
+        # Folder 2 is busy 6 times (no Retry-After), then answers. It is retried
+        # in place with short waits; its lectures land between A and C.
         busy = _Resp(503, None)
         sess = FakeSession({
             "parent_id=-1": [listing(folder(1, "A"), folder(2, "B"), folder(3, "C"))],
@@ -194,17 +210,26 @@ class WalkTests(unittest.TestCase):
                                                  video(22, "B2", "https://cdn/b2.m3u8"))],
             "parent_id=3": [listing(video(31, "C1", "https://cdn/c1.m3u8"))],
         })
-        waits = []
-
-        async def rec(s):
-            waits.append(s)
-
-        lines, st = run(af.walk_course(sess, "https://x.api", "142", {}, dec, b64, sleep=rec, cooldown=20))
+        vc = VClock()
+        lines, st = self._walk(sess, vc)
         self.assertEqual(lines, ["A1:https://cdn/a1.m3u8", "B1:https://cdn/b1.m3u8",
                                  "B2:https://cdn/b2.m3u8", "C1:https://cdn/c1.m3u8"])
         self.assertEqual(st["folders_failed"] + st["items_failed"], 0)
+        self.assertEqual(st["retry_round"], 0)        # no separate re-read round
+        self.assertLessEqual(max(vc.waits), 15)       # no long fixed pause
+        self.assertLess(vc.t, 60)                     # 2+4+...+12 = 42s worst here
+
+    def test_last_pass_rereads_what_ran_out_of_tries(self):
+        busy = _Resp(503, None)
+        sess = FakeSession({
+            "parent_id=-1": [listing(folder(1, "A"), folder(2, "B"))],
+            "parent_id=1": [listing(video(11, "A1", "https://cdn/a1.m3u8"))],
+            "parent_id=2": [busy] * 10 + [listing(video(21, "B1", "https://cdn/b1.m3u8"))],
+        })
+        lines, st = self._walk(sess)
+        self.assertEqual(lines, ["A1:https://cdn/a1.m3u8", "B1:https://cdn/b1.m3u8"])
         self.assertEqual(st["retry_round"], 1)
-        self.assertIn(20, waits)  # cool-down before the re-read
+        self.assertEqual(st["folders_failed"], 0)
 
     def test_busy_item_detail_is_reread(self):
         bare = {"id": 7, "Title": "Enc", "material_type": "VIDEO"}
@@ -224,12 +249,12 @@ class WalkTests(unittest.TestCase):
             "parent_id=-1": [listing(folder(1, "Bad"), video(2, "Ok", "https://cdn/ok.m3u8"))],
             "parent_id=1": [_Resp(503, None)],
         })
-        lines, st = self._walk(sess, retry_rounds=3)
+        lines, st = self._walk(sess)
         self.assertEqual(lines, ["Ok:https://cdn/ok.m3u8"])
         self.assertEqual(st["folders_failed"], 1)
-        self.assertEqual(st["retry_round"], 3)
-        # 6 tries in the main pass + 6 per re-read round
-        self.assertEqual(sum("parent_id=1" in c for c in sess.calls), 24)
+        self.assertEqual(st["retry_round"], 1)
+        # 10 tries in the main pass + 10 in the last pass
+        self.assertEqual(sum("parent_id=1" in c for c in sess.calls), 20)
 
     def test_many_busy_folders_all_recovered_in_order(self):
         kids = [folder(100 + i, f"F{i}") for i in range(10)]
@@ -257,6 +282,45 @@ class WalkTests(unittest.TestCase):
             "E2:https://cdn/11.m3u8", "E2:https://cdn/11.pdf",
             "L1:https://cdn/20.m3u8", "L1:https://cdn/20.pdf",
         ])
+
+    def test_calm_server_is_paced_steadily(self):
+        kids = [folder(100 + i, f"F{i}") for i in range(30)]
+        routes = {"parent_id=-1": [listing(*kids)]}
+        for i in range(30):
+            routes[f"parent_id={100 + i}"] = [listing(video(200 + i, f"V{i}", f"https://cdn/{i}.m3u8"))]
+        vc = VClock()
+        lines, st = self._walk(FakeSession(routes), vc, pace=0.1)
+        self.assertEqual(len(lines), 30)
+        # 31 calls, one start every 0.1s: about 3s, never a long pause.
+        self.assertAlmostEqual(vc.t, 3.0, delta=0.05)
+        self.assertLessEqual(max(vc.waits), 0.1 + 1e-9)
+        self.assertEqual(st["busy_events"], 0)
+
+    def test_busy_reply_slows_pace_then_eases_back(self):
+        vc = VClock()
+        p = af.Pacer(pace=0.1, clock=vc.now, sleep=vc.sleep)
+        run(p.busy(3))
+        self.assertGreaterEqual(p.interval, 0.25)
+        for _ in range(40):
+            p.ok()
+        self.assertAlmostEqual(p.interval, 0.1)
+
+    def test_progress_shows_busy_wait_then_clears(self):
+        busy = _Resp(429, None, {"Retry-After": "5"})
+        sess = FakeSession({
+            "parent_id=-1": [listing(folder(1, "A"), folder(2, "B"))],
+            "parent_id=1": [busy, listing(video(11, "A1", "https://cdn/a1.m3u8"))],
+            "parent_id=2": [listing(video(21, "B1", "https://cdn/b1.m3u8"))],
+        })
+        seen = []
+
+        async def prog(st):
+            seen.append(st["busy_wait"])
+
+        lines, st = self._walk(sess, on_progress=prog)
+        self.assertEqual(len(lines), 2)
+        self.assertIn(5, seen)
+        self.assertEqual(st["busy_wait"], 0)
 
 
 if __name__ == "__main__":

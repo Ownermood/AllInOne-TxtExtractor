@@ -163,26 +163,32 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
         else:
             progress_msg = panel
 
-        # Walk the whole folder tree with a capped number of calls and 429/5xx
-        # backoff (see Extractor/core/appx_folder.py). The old version fired
+        # Walk the whole folder tree with capped, paced calls; a busy reply waits
+        # only what the server asks (see Extractor/core/appx_folder.py). The old version fired
         # every folder + item call at once and silently dropped rate-limited
         # ones, giving a partial TXT on big folder courses like 12MTC.
-        _last = [0.0, 0]
+        _last = [0.0, 0, 0]
 
         async def _on_progress(stats):
             now = time.time()
-            new_round = stats.get("retry_round", 0) != _last[1]
-            if now - _last[0] < 5 and not new_round:
+            busy = stats.get("busy_wait", 0)
+            rnd = stats.get("retry_round", 0)
+            # Edit every 3s; a new busy wait / re-read pass shows within 1s.
+            changed = (bool(busy) != bool(_last[2])) or rnd != _last[1]
+            if now - _last[0] < (1 if changed else 3):
                 return
-            _last[0] = now
-            _last[1] = stats.get("retry_round", 0)
+            _last[0], _last[1], _last[2] = now, rnd, busy
+            extra = ""
+            if busy:
+                extra = f"\n⏳ Server busy — retrying in {busy}s (pace slowed)"
+            elif rnd:
+                extra = "\n🔁 Re-reading the last skipped parts"
             try:
                 await progress_msg.edit_text(ux.card(
                     "🎯 EXTRACTING",
                     f"📦 {sanitized_course_name}\n"
                     + ux.working(f"📂 {stats['folders']} folders · 📄 {stats['items']} items read")
-                    + (f"\n🔁 Server busy — re-reading skipped parts slowly (round {stats['retry_round']}/3)"
-                       if stats.get("retry_round") else "")
+                    + extra
                 ))
             except Exception:
                 pass
