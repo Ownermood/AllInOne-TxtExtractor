@@ -183,6 +183,81 @@ class WalkTests(unittest.TestCase):
         lines, _ = self._walk(sess)
         self.assertEqual(lines, ["Class:https://cdn/v.m3u8", "Class:https://cdn/s.pdf*k1", "Class:https://cdn/t.pdf"])
 
+    def test_busy_folder_is_reread_later_in_its_place(self):
+        # Folder 2 stays busy through get_json's 6 tries, then answers after
+        # the cool-down. Its lectures must land between A and C, not at the end.
+        busy = _Resp(503, None)
+        sess = FakeSession({
+            "parent_id=-1": [listing(folder(1, "A"), folder(2, "B"), folder(3, "C"))],
+            "parent_id=1": [listing(video(11, "A1", "https://cdn/a1.m3u8"))],
+            "parent_id=2": [busy] * 6 + [listing(video(21, "B1", "https://cdn/b1.m3u8"),
+                                                 video(22, "B2", "https://cdn/b2.m3u8"))],
+            "parent_id=3": [listing(video(31, "C1", "https://cdn/c1.m3u8"))],
+        })
+        waits = []
+
+        async def rec(s):
+            waits.append(s)
+
+        lines, st = run(af.walk_course(sess, "https://x.api", "142", {}, dec, b64, sleep=rec, cooldown=20))
+        self.assertEqual(lines, ["A1:https://cdn/a1.m3u8", "B1:https://cdn/b1.m3u8",
+                                 "B2:https://cdn/b2.m3u8", "C1:https://cdn/c1.m3u8"])
+        self.assertEqual(st["folders_failed"] + st["items_failed"], 0)
+        self.assertEqual(st["retry_round"], 1)
+        self.assertIn(20, waits)  # cool-down before the re-read
+
+    def test_busy_item_detail_is_reread(self):
+        bare = {"id": 7, "Title": "Enc", "material_type": "VIDEO"}
+        ok = _Resp(200, {"data": {"Title": "Enc", "material_type": "VIDEO",
+                                  "download_link": "E(https://cdn/e.m3u8)"}})
+        sess = FakeSession({
+            "parent_id=-1": [listing(video(1, "A", "https://cdn/a.m3u8"), bare)],
+            "fetchVideoDetailsById": [_Resp(429, None)] * 6 + [ok],
+        })
+        lines, st = self._walk(sess)
+        self.assertEqual(lines, ["A:https://cdn/a.m3u8", "Enc:https://cdn/e.m3u8"])
+        self.assertEqual(st["items"], 2)
+        self.assertEqual(st["items_failed"], 0)
+
+    def test_still_busy_after_all_rounds_is_reported(self):
+        sess = FakeSession({
+            "parent_id=-1": [listing(folder(1, "Bad"), video(2, "Ok", "https://cdn/ok.m3u8"))],
+            "parent_id=1": [_Resp(503, None)],
+        })
+        lines, st = self._walk(sess, retry_rounds=3)
+        self.assertEqual(lines, ["Ok:https://cdn/ok.m3u8"])
+        self.assertEqual(st["folders_failed"], 1)
+        self.assertEqual(st["retry_round"], 3)
+        # 6 tries in the main pass + 6 per re-read round
+        self.assertEqual(sum("parent_id=1" in c for c in sess.calls), 24)
+
+    def test_many_busy_folders_all_recovered_in_order(self):
+        kids = [folder(100 + i, f"F{i}") for i in range(10)]
+        routes = {"parent_id=-1": [listing(*kids)]}
+        for i in range(10):
+            routes[f"parent_id={100 + i}"] = [_Resp(503, None)] * 6 + [
+                listing(video(200 + i, f"V{i}", f"https://cdn/{i}.m3u8"))]
+        sess = FakeSession(routes)
+        lines, st = self._walk(sess, concurrency=4)
+        self.assertEqual([l.split(":")[0] for l in lines], [f"V{i}" for i in range(10)])
+        self.assertEqual(st["folders_failed"], 0)
+
+    def test_notes_pdf_follows_its_own_video_across_folders(self):
+        def lec(i, t):
+            return {"id": i, "Title": t, "material_type": "VIDEO", "download_link": f"E(https://cdn/{i}.m3u8)",
+                    "pdf_link": f"E(https://cdn/{i}.pdf)", "pdf_encryption_key": "E(abcdefg)"}
+        sess = FakeSession({
+            "parent_id=-1": [listing(folder(1, "Eng"), folder(2, "Legal"))],
+            "parent_id=1": [listing(lec(10, "E1"), lec(11, "E2"))],
+            "parent_id=2": [listing(lec(20, "L1"))],
+        })
+        lines, _ = self._walk(sess)
+        self.assertEqual(lines, [
+            "E1:https://cdn/10.m3u8", "E1:https://cdn/10.pdf",
+            "E2:https://cdn/11.m3u8", "E2:https://cdn/11.pdf",
+            "L1:https://cdn/20.m3u8", "L1:https://cdn/20.pdf",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

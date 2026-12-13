@@ -167,18 +167,22 @@ async def v2_new(app, message, token, userid, hdr1, app_name, raw_text2, api_bas
         # backoff (see Extractor/core/appx_folder.py). The old version fired
         # every folder + item call at once and silently dropped rate-limited
         # ones, giving a partial TXT on big folder courses like 12MTC.
-        _last = [0.0]
+        _last = [0.0, 0]
 
         async def _on_progress(stats):
             now = time.time()
-            if now - _last[0] < 5:
+            new_round = stats.get("retry_round", 0) != _last[1]
+            if now - _last[0] < 5 and not new_round:
                 return
             _last[0] = now
+            _last[1] = stats.get("retry_round", 0)
             try:
                 await progress_msg.edit_text(ux.card(
                     "🎯 EXTRACTING",
                     f"📦 {sanitized_course_name}\n"
                     + ux.working(f"📂 {stats['folders']} folders · 📄 {stats['items']} items read")
+                    + (f"\n🔁 Server busy — re-reading skipped parts slowly (round {stats['retry_round']}/3)"
+                       if stats.get("retry_round") else "")
                 ))
             except Exception:
                 pass
