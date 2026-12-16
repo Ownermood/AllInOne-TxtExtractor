@@ -397,10 +397,14 @@ async def _resolve_links_live(client: Client, oc: OriginClient, chat_id: int, it
 
 def _welcome_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔐 Login to Origin Coaching", callback_data="og_login_origin")],
-        [InlineKeyboardButton("🌐 Login to Custom Graphy Site", callback_data="og_login_custom")],
-        [InlineKeyboardButton("⚙️ Origin Settings", callback_data="og_settings")],
-        [InlineKeyboardButton("🧰 Video / PDF Tools", callback_data="og_tools")],
+        [
+            InlineKeyboardButton("🔐 Origin Login", callback_data="og_login_origin"),
+            InlineKeyboardButton("🌐 Graphy Login", callback_data="og_login_custom"),
+        ],
+        [
+            InlineKeyboardButton("⚙️ Settings", callback_data="og_settings"),
+            InlineKeyboardButton("🧰 Video / PDF Tools", callback_data="og_tools"),
+        ],
         [InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu")],
     ])
 
@@ -426,15 +430,17 @@ def _batches_kb(batches: list[dict[str, Any]], active_cid: str = "", page: int =
             rows.append(nav)
     rows.append([InlineKeyboardButton("🚀 Saare Batches A-Z (sirf naye)", callback_data="og_all_batches")])
     rows.append([
-        InlineKeyboardButton("🔄 Refresh Batches", callback_data="og_refresh_batches"),
-        InlineKeyboardButton("👤 Accounts / Login", callback_data="og_accounts"),
+        InlineKeyboardButton("🔄 Refresh", callback_data="og_refresh_batches"),
+        InlineKeyboardButton("👤 Accounts", callback_data="og_accounts"),
     ])
     rows.append([
-        InlineKeyboardButton("⚙️ Origin Settings", callback_data="og_settings"),
+        InlineKeyboardButton("⚙️ Settings", callback_data="og_settings"),
         InlineKeyboardButton("📥 My Downloads", callback_data="og_downloads"),
     ])
-    rows.append([InlineKeyboardButton("🧰 Video / PDF Tools", callback_data="og_tools")])
-    rows.append([InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu")])
+    rows.append([
+        InlineKeyboardButton("🧰 Video / PDF Tools", callback_data="og_tools"),
+        InlineKeyboardButton("🏠 Main Menu", callback_data="back_to_main_menu"),
+    ])
     return InlineKeyboardMarkup(rows)
 
 
@@ -461,16 +467,14 @@ def _dashboard_kb(sec_names: list[str], sec_map: dict[str, list[dict[str, Any]]]
             nav.append(InlineKeyboardButton("Next »", callback_data=f"og_dpage:{page + 1}"))
         rows.append(nav)
     rows.append([
-        InlineKeyboardButton(f"🚀 Extract Full Batch ({total_items})", callback_data="og_confirm_full"),
+        InlineKeyboardButton(f"🚀 Full Batch ({total_items})", callback_data="og_confirm_full"),
         InlineKeyboardButton("📄 Export TXT", callback_data="og_export_txt"),
     ])
     rows.append([
-        InlineKeyboardButton("📄 All PDF", callback_data="og_export_pdf_txt"),
-    ])
-    rows.append([
+        InlineKeyboardButton("📄 Export All PDFs", callback_data="og_export_pdf_txt"),
         InlineKeyboardButton("🔄 Refresh", callback_data="og_refresh_dash"),
-        InlineKeyboardButton("🔙 Back to Batches", callback_data="og_batches"),
     ])
+    rows.append([InlineKeyboardButton("🔙 Back to Batches", callback_data="og_batches")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -510,7 +514,7 @@ def _lectures_kb(s_idx: int, vids: list[dict[str, Any]], multi: bool, sel_ids: s
     else:
         rows.append([
             InlineKeyboardButton("☑️ Select Multiple", callback_data=f"og_multi:{s_idx}:{page}"),
-            InlineKeyboardButton(f"🚀 Download Section ({total})", callback_data=f"og_dl_sec:{s_idx}"),
+            InlineKeyboardButton(f"📥 Download Section ({total})", callback_data=f"og_dl_sec:{s_idx}"),
         ])
         rows.append([InlineKeyboardButton("🔙 Back to Sections", callback_data="og_dash")])
     return InlineKeyboardMarkup(rows)
