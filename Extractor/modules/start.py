@@ -57,8 +57,10 @@ def _is_admin(user_id: int) -> bool:
 
 # ── Pre-built Modern Inline Keyboards (Cleanly Separated: Downloader vs Uploader) ─
 _MAIN_MENU_ROWS = [
-    [InlineKeyboardButton("📥 Extractor", callback_data="menu_downloader_hub_")],
-    [InlineKeyboardButton("📤 Upload", callback_data="menu_uploader_")],
+    [
+        InlineKeyboardButton("📥 Extractor", callback_data="menu_downloader_hub_"),
+        InlineKeyboardButton("📤 Upload", callback_data="menu_uploader_"),
+    ],
     [
         InlineKeyboardButton("📨 Tools", callback_data="menu_tools_"),
         InlineKeyboardButton("📖 Help", callback_data="menu_az_"),
@@ -70,8 +72,10 @@ MAIN_MENU_ADMIN_KB = InlineKeyboardMarkup(
 )
 
 _DOWNLOADER_HUB_ROWS = [
-    [InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_")],
-    [InlineKeyboardButton("📚 All Coaching (A–Z)", callback_data="cpage_0")],
+    [
+        InlineKeyboardButton("🔥 Popular Apps", callback_data="manual_"),
+        InlineKeyboardButton("📚 All Coaching", callback_data="cpage_0"),
+    ],
     [
         InlineKeyboardButton("🔐 Origin / Graphy", callback_data="og_open"),
         InlineKeyboardButton("🔓 No-Login", callback_data="custom_"),
@@ -314,10 +318,14 @@ APPX_VERSIONS_KB = InlineKeyboardMarkup([
 ])
 
 WITHOUT_LOGIN_KB = InlineKeyboardMarkup([
-    [InlineKeyboardButton("⚡ Physics Wallah (No Login)", callback_data="pwwp")],
-    [InlineKeyboardButton("🔮 AppX (No Login)", callback_data="appxwp")],
-    [InlineKeyboardButton("🎯 ClassPlus (No Login)", callback_data="cpwp")],
-    [InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_")],
+    [
+        InlineKeyboardButton("⚡ Physics Wallah", callback_data="pwwp"),
+        InlineKeyboardButton("🔮 AppX", callback_data="appxwp"),
+    ],
+    [
+        InlineKeyboardButton("🎯 ClassPlus", callback_data="cpwp"),
+        InlineKeyboardButton("🔍 Find AppX API", callback_data="findapi_"),
+    ],
     [
         InlineKeyboardButton("⬅️ Back", callback_data="menu_downloader_hub_"),
         InlineKeyboardButton("🏠 Home", callback_data="home_"),
@@ -325,9 +333,14 @@ WITHOUT_LOGIN_KB = InlineKeyboardMarkup([
 ])
 
 UPLOADER_MENU_KB = InlineKeyboardMarkup([
-    [InlineKeyboardButton("📤 Upload .TXT / URL", callback_data="cmd_upload_")],
-    [InlineKeyboardButton("⚙️ Settings", callback_data="setttings")],
-    [InlineKeyboardButton("🧰 Converters", callback_data="menu_converters_")],
+    [
+        InlineKeyboardButton("📤 Upload .TXT / URL", callback_data="cmd_upload_"),
+        InlineKeyboardButton("⚙️ Settings", callback_data="setttings"),
+    ],
+    [
+        InlineKeyboardButton("🧰 Converters", callback_data="menu_converters_"),
+        InlineKeyboardButton("📨 Tools", callback_data="menu_tools_"),
+    ],
     [
         InlineKeyboardButton("🛑 Stop", callback_data="cmd_stop_"),
         InlineKeyboardButton("🧹 Clean", callback_data="cmd_clean_"),
@@ -355,10 +368,12 @@ CONVERTERS_MENU_KB = InlineKeyboardMarkup([
 ])
 
 TOOLS_MENU_KB = InlineKeyboardMarkup([
-    [InlineKeyboardButton("📨 Channel Range Forwarder (/forward)", callback_data="cmd_forward_")],
-    [InlineKeyboardButton("✏️ Sort / Clean TXT (/e2t)", callback_data="cmd_e2t_")],
     [
-        InlineKeyboardButton("🪪 My ID & Info", callback_data="cmd_id_"),
+        InlineKeyboardButton("📨 Forwarder", callback_data="cmd_forward_"),
+        InlineKeyboardButton("✏️ Sort / Clean TXT", callback_data="cmd_e2t_"),
+    ],
+    [
+        InlineKeyboardButton("🪪 My ID", callback_data="cmd_id_"),
         InlineKeyboardButton("💳 My Plan", callback_data="cmd_plan_"),
     ],
     [
@@ -375,16 +390,14 @@ ADMIN_MENU_KB = InlineKeyboardMarkup([
     ],
     [
         InlineKeyboardButton("👥 Users & Plans", callback_data="menu_usermgmt_"),
-        InlineKeyboardButton("📢 Broadcast Guide", callback_data="menu_broadcast_"),
+        InlineKeyboardButton("📢 Broadcast", callback_data="menu_broadcast_"),
     ],
     [
         InlineKeyboardButton("📜 Download Logs", callback_data="cmd_logs_"),
         InlineKeyboardButton("🧹 Clean Temp", callback_data="cmd_clean_"),
     ],
-    [
-        InlineKeyboardButton("🔄 Restart Bot", callback_data="cmd_restart_"),
-        InlineKeyboardButton("🏠 Main Menu", callback_data="home_"),
-    ],
+    [InlineKeyboardButton("🔄 Restart Bot", callback_data="cmd_restart_")],
+    [InlineKeyboardButton("🏠 Main Menu", callback_data="home_")],
 ])
 
 HOME_ONLY_KB = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 Main Menu", callback_data="home_")]])
