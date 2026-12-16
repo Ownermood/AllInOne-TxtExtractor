@@ -80,7 +80,7 @@ def _build_caption(platform, batch_name, batch_id, vids, pdfs, extracted_by):
     date_str = _time.strftime("%d %b %Y")
     credit = extracted_by or (getattr(_cfg, "CREDIT", "") if _cfg else "") or "CLAT OWNER"
     credit_link = (getattr(_cfg, "CREDIT_LINK", "") if _cfg else "") or "https://t.me/CLAT_OWNER"
-    credit_html = f'<a href="{credit_link}">➥ 🌷 <b>{credit}</b> 🌷</a>'
+    credit_html = '<a href="https://t.me/CLAT_OWNER">➥ 🌷 𝐂𝐋𝐀𝐓 𝐎𝐖𝐍𝐄𝐑 🌷</a>'
     lines = [
         f"📚 {batch_name or 'Batch'}",
         "━━━━━━━━━━━━━━━",
