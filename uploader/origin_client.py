@@ -29,6 +29,10 @@ ALLOWED_QUALITIES: tuple[str, ...] = ("360p", "480p", "720p", "1080p")
 DEFAULT_QUALITY: str = os.getenv("DEFAULT_QUALITY", "480p").strip() or "480p"
 DEFAULT_COURSE_ID: str = os.getenv("ORIGIN_COURSE_ID", "69479521f7af6805fa241228").strip()
 DOWNLOAD_WORKERS: int = max(8, int(os.getenv("DOWNLOAD_WORKERS", "48") or "48"))
+# --- Origin fast segment fetch settings ---
+ORIGIN_SEG_RETRIES: int = max(1, int(os.getenv("ORIGIN_SEG_RETRIES", "2") or "2"))
+ORIGIN_SEG_TIMEOUT: int = max(5, int(os.getenv("ORIGIN_SEG_TIMEOUT", "15") or "15"))
+# --- End Origin fast segment fetch settings ---
 CATALOG_WORKERS: int = max(8, int(os.getenv("CATALOG_WORKERS", "24") or "24"))
 # Batch TXT-resolve concurrency (overridable via env). Starts at START, eases
 # up toward CEIL on clean responses and backs off toward FLOOR on 429/5xx.
@@ -1928,7 +1932,7 @@ class OriginClient:
             if cancel_check and cancel_check():
                 raise RuntimeError("Cancelled by user.")
             i, (seg_name, kuri, cands, iv) = item
-            raw = self.fetch_bytes(urllib.parse.urljoin(m3u8_url, seg_name), retries=4, timeout=30)
+            raw = self.fetch_bytes(urllib.parse.urljoin(m3u8_url, seg_name), retries=ORIGIN_SEG_RETRIES, timeout=ORIGIN_SEG_TIMEOUT)
             k: Optional[bytes] = None
             if kuri and kuri in verified_key:
                 k = verified_key[kuri]
