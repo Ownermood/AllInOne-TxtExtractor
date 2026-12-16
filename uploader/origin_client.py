@@ -1614,10 +1614,17 @@ class OriginClient:
         """Decode the timestamp-tagged Graphy key layout used by some Origin batches."""
         if len(key_bytes) < 64 or len(apk_key) not in (16, 24, 32):
             return None
+        # Parse the URL path separately so query strings and trailing path
+        # components do not prevent recognition of the timestamp tag.
+        parsed_path = urllib.parse.urlsplit(key_url).path
         marker = "/timestamp/"
-        if marker not in key_url:
+        if marker not in parsed_path:
             return None
-        pp = key_url.split(marker, 1)[1].strip("/")
+        tail = parsed_path.split(marker, 1)[1]
+        path_parts = [part for part in tail.split("/") if part]
+        if not path_parts:
+            return None
+        pp = path_parts[0].lower()
         v, g = key_bytes[0:16], key_bytes[48:64]
         if pp == "aav":
             v, g = key_bytes[8:24], key_bytes[32:48]
