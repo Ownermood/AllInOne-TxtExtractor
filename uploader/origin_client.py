@@ -1614,8 +1614,7 @@ class OriginClient:
         """Decode the timestamp-tagged Graphy key layout used by some Origin batches."""
         if len(key_bytes) < 64 or len(apk_key) not in (16, 24, 32):
             return None
-        # Parse the URL path separately so query strings and trailing path
-        # components do not prevent recognition of the timestamp tag.
+
         parsed_path = urllib.parse.urlsplit(key_url).path
         marker = "/timestamp/"
         if marker not in parsed_path:
@@ -1624,22 +1623,23 @@ class OriginClient:
         path_parts = [part for part in tail.split("/") if part]
         if not path_parts:
             return None
-        pp = path_parts[0].lower()
-        v, g = key_bytes[0:16], key_bytes[48:64]
-        if pp == "aav":
-            v, g = key_bytes[8:24], key_bytes[32:48]
-        elif pp == "scw":
-            g, v = key_bytes[0:16], key_bytes[32:48]
-        elif pp == "scs":
-            v, g = key_bytes[0:16], key_bytes[32:48]
-        elif pp == "sdq":
-            g, v = key_bytes[16:32], key_bytes[48:64]
-        elif pp == "sxc":
-            v, g = key_bytes[16:32], key_bytes[48:64]
-        elif pp in ("q1wq", "w1q"):
-            g, v = key_bytes[0:16], key_bytes[48:64]
-        else:
+        tag = path_parts[0].lower()
+
+        # Keep the exact v/g block positions from the original Origin derivation.
+        # The two 16-byte blocks are decrypted in sequence below.
+        layouts = {
+            "aav":  (key_bytes[0:16],  key_bytes[32:48]),  # v, g
+            "scw":  (key_bytes[48:64], key_bytes[0:16]),   # v, g
+            "scs":  (key_bytes[48:64], key_bytes[16:32]),  # v, g
+            "sdq":  (key_bytes[16:32], key_bytes[48:64]),  # v, g
+            "sxc":  (key_bytes[32:48], key_bytes[0:16]),   # v, g
+            "q1wq": (key_bytes[0:16],  key_bytes[48:64]),  # v, g
+            "w1q":  (key_bytes[8:24],  key_bytes[32:48]),  # v, g
+        }
+        pair = layouts.get(tag)
+        if pair is None:
             return None
+        v, g = pair
         try:
             s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(g)
             candidate = AES.new(s1, AES.MODE_ECB).decrypt(v)
