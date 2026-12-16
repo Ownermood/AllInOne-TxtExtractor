@@ -479,55 +479,30 @@ def _msg_link(chat_id, username, msg_id):
 
 
 def _nested_index_messages(batch, subjects, link_fn, limit=3800):
-    """Build the end-of-batch index as a list of HTML messages, each kept under
-    Telegram's 4096 limit. `subjects` is an ordered list of
-    (name, first_mid, children), children being a list of (title, mid):
-      • each subject is a bold link to its first file,
-      • its files are listed as links inside a <blockquote>,
-      • a subject with no children is just the bold link.
-    A subject with more files than fit in one message is split, the later parts
-    marked "(contd)". Only titles the caption already shows are formatted here —
-    nothing fetches or reveals a key or password."""
-    sc = lambda t: _html.escape(str(t or "").strip().lower().translate(_SMALL_CAPS))
-    esc = lambda t: _html.escape(str(t or "").strip())
-    msgs = []
-    buf = sc(f"Batch: {str(batch or '').replace('**', '')}")
-    for name, first_mid, children in subjects:
-        surl = link_fn(first_mid) if first_mid else None
-        subj = f'<b><a href="{_html.escape(surl, quote=True)}">{sc(name)}</a></b>' if surl else f"<b>{sc(name)}</b>"
-        rows = []
-        for title, mid in (children or []):
-            curl = link_fn(mid)
-            label = esc(title) or sc(name)
-            rows.append(f'<a href="{_html.escape(curl, quote=True)}">{label}</a>' if curl else label)
-        pieces = []
-        if rows:
-            cur, cur_len = [], len(subj) + 32
-            for r in rows:
-                if cur and cur_len + len(r) + 1 > limit:
-                    pieces.append(cur)
-                    cur, cur_len = [], len(subj) + 32
-                cur.append(r)
-                cur_len += len(r) + 1
-            if cur:
-                pieces.append(cur)
+    """Build a compact numbered index; each section links to its first uploaded message."""
+    esc = lambda value: _html.escape(str(value or '').strip())
+    batch_name = esc(str(batch or '').replace('**', ''))
+    header = f"<b>BATCH INDEX</b>\nBatch: {batch_name}\n━━━━━━━━━━━━━━━━━━"
+    messages = []
+    body = header
+    for number, (name, first_mid, _children) in enumerate(subjects, 1):
+        url = link_fn(first_mid) if first_mid else None
+        label = esc(name)
+        if url:
+            entry = f'{number:02d}. <a href="{_html.escape(url, quote=True)}">{label}</a>'
         else:
-            pieces.append(None)
-        for pi, rws in enumerate(pieces):
-            head = subj if pi == 0 else f"{subj} (contd)"
-            block = head if not rws else f"{head}\n<blockquote>" + "\n".join(rws) + "</blockquote>"
-            if buf and len(buf) + len(block) + 2 > limit:
-                msgs.append(buf)
-                buf = ""
-            buf = f"{buf}\n\n{block}" if buf else block
-    if buf:
-        msgs.append(buf)
-    return msgs
+            entry = f'{number:02d}. {label}'
+        if len(body) + len(entry) + 1 > limit:
+            messages.append(body)
+            body = f"<b>BATCH INDEX (CONTINUED)</b>\nBatch: {batch_name}\n━━━━━━━━━━━━━━━━━━"
+        body += "\n" + entry
+    if body:
+        messages.append(body)
+    return messages
 
 
 async def _post_topic_index(bot, channel_id, batch, subjects):
-    """After a batch: a nested, clickable index — each subject links to its
-    first file, with its files listed as links in a quote block — then 'Done ✅'."""
+    """Send the clickable batch index after the completion summary."""
     if not subjects:
         return
     try:
@@ -537,7 +512,6 @@ async def _post_topic_index(bot, channel_id, batch, subjects):
     link_fn = lambda mid: _msg_link(channel_id, username, mid)
     for chunk in _nested_index_messages(batch, subjects, link_fn):
         await bot.send_message(channel_id, chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-    await bot.send_message(channel_id, "Done ✅")
 
 
 def _setup_text(total, counts, st):
@@ -2803,21 +2777,6 @@ async def drm_handler(bot: Client, m: Message):
         except Exception:
             pass
     if m.document:
-        if raw_text7 != "/d":
-            # Nested end-of-batch index BEFORE the summary, on every channel/group
-            # run: each subject links to its first file, with its files listed as
-            # links in a quote block. Built from the per-file capture (so plain
-            # channels and PDF-only batches get it too); falls back to the marker
-            # list for forum/pin runs that recorded no per-file titles.
-            if subject_children:
-                _subjects = [(name, kids[0][1], kids) for name, kids in subject_children.items() if kids]
-            else:
-                _subjects = [(name, mid, []) for name, mid in (topic_index or list(subject_first_msg.items()))]
-            if _subjects:
-                try:
-                    await _post_topic_index(bot, channel_id, b_name, _subjects)
-                except Exception as e_idx:
-                    print(f"⚠️ Topic index not sent: {e_idx}")
         _summary = ui.card(
             "✅ COMPLETED",
             f"<blockquote><b>🎯 Batch Name : {b_name}</b></blockquote>\n"
@@ -2829,6 +2788,17 @@ async def drm_handler(bot: Client, m: Message):
             f"┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>",
         )
         await bot.send_message(channel_id, _summary)
+        if raw_text7 != "/d":
+            if subject_children:
+                _subjects = [(name, kids[0][1], kids) for name, kids in subject_children.items() if kids]
+            else:
+                _subjects = [(name, mid, []) for name, mid in (topic_index or list(subject_first_msg.items()))]
+            if _subjects:
+                try:
+                    await _post_topic_index(bot, channel_id, b_name, _subjects)
+                except Exception as e_idx:
+                    print(f"⚠️ Batch index not sent: {e_idx}")
+
         if raw_text7 != "/d":
             _idx_count = len(subject_children) or len(topic_index) or len(subject_first_msg)
             await bot.send_message(m.chat.id, _dm_done(b_name, len(links), success_count, failed_count, _idx_count))
