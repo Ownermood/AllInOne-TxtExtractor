@@ -345,7 +345,7 @@ def _format_caption(index: int, title: str, topic: str, batch_name: str, prefs: 
         f"<b>Title:</b> {clean_title}\n\n"
         f"<b>Topic:</b> {clean_topic}\n\n"
         f"<b>Batch:</b> {clean_batch}\n\n"
-        f'<b>Extracted By:</b> <a href="{clean_url}">➥ 🌷 <b>{clean_by}</b> 🌷</a>'
+        f'<b>Extracted By:</b> <a href="https://t.me/CLAT_OWNER">➥ 🌷 𝐂𝐋𝐀𝐓 𝐎𝐖𝐍𝐄𝐑 🌷</a>'
     )
 
 
