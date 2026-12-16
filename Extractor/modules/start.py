@@ -414,7 +414,8 @@ def _build_alphabet_kb() -> InlineKeyboardMarkup:
     row = []
     for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
         row.append(InlineKeyboardButton(ch, callback_data=f"alpha_{ch}"))
-        if len(row) == 7:
+        # Five letters per row keeps alphabet buttons comfortably tappable on mobile.
+        if len(row) == 5:
             rows.append(row)
             row = []
     if row:
