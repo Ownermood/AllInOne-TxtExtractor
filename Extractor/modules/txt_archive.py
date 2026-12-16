@@ -78,7 +78,9 @@ def _count_media(file_path: str):
 def _build_caption(platform, batch_name, batch_id, vids, pdfs, extracted_by):
     name = _clean_tag(platform)
     date_str = _time.strftime("%d %b %Y")
-    credit = extracted_by or (getattr(_cfg, "CREDIT", "") if _cfg else "") or "CLAT_OWNER"
+    credit = extracted_by or (getattr(_cfg, "CREDIT", "") if _cfg else "") or "CLAT OWNER"
+    credit_link = (getattr(_cfg, "CREDIT_LINK", "") if _cfg else "") or "https://t.me/CLAT_OWNER"
+    credit_html = f'<a href="{credit_link}">➥ 🌷 <b>{credit}</b> 🌷</a>'
     lines = [
         f"📚 {batch_name or 'Batch'}",
         "━━━━━━━━━━━━━━━",
@@ -88,7 +90,7 @@ def _build_caption(platform, batch_name, batch_id, vids, pdfs, extracted_by):
         lines.append(f"🆔 Batch ID: {batch_id}")
     lines.append(f"🎬 Videos: {vids}   📄 PDFs: {pdfs}")
     lines.append(f"📅 {date_str}")
-    lines.append(f"✦ Extracted by: {credit}")
+    lines.append(f"✦ Extracted By: {credit_html}")
     lines.append("")
     lines.append(f"#{name} #CLAT_OWNER")
     return "\n".join(lines)
@@ -123,9 +125,9 @@ async def archive_txt(app, file_path, platform, *, batch_name=None, batch_id=Non
             except Exception:
                 thread_id = None
         if thread_id and send_document_with_fallback is not None:
-            await send_document_with_fallback(app, chat_id, file_path, caption, thread_id)
+            await send_document_with_fallback(app, chat_id, file_path, caption, thread_id, parse_mode="html")
         else:
-            await app.send_document(chat_id, file_path, caption=caption)
+            await app.send_document(chat_id, file_path, caption=caption, parse_mode="html")
     except Exception as exc:
         await _warn_owner_once(app, chat_id, exc)
 
