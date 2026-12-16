@@ -336,7 +336,7 @@ def _clat_caption(count, title, topic_name, batch):
     if topic_name and topic_name != "Untitled":
         parts.append(f"<b>Topic:</b> {_html.escape(str(topic_name).strip()[:150])}")
     parts.append(f"<b>Batch:</b> {_html.escape(str(batch or '').replace('**', '').strip()[:200])}")
-    parts.append(f'<b>Extracted By:</b> <a href="{_html.escape(link, quote=True)}">➥ 🌷 <b>{_html.escape(by)}</b> 🌷</a>')
+    parts.append('<b>Extracted By:</b> <a href="https://t.me/CLAT_OWNER">➥ 🌷 𝐂𝐋𝐀𝐓 𝐎𝐖𝐍𝐄𝐑 🌷</a>')
     return "\n\n".join(parts)
 
 
