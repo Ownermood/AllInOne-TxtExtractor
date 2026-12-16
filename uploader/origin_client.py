@@ -37,6 +37,40 @@ RESOLVE_START: int = max(4, int(os.getenv("RESOLVE_START", "12") or "12"))
 RESOLVE_FLOOR: int = max(1, int(os.getenv("RESOLVE_FLOOR", "4") or "4"))
 
 
+# --- Origin 64-byte /timestamp/ key resolver ---
+def _origin_apk_key_from_hex(apk_hex: str) -> bytes:
+    clean = re.sub(r"[^0-9a-fA-F]", "", apk_hex or "")
+    if len(clean) >= 40:
+        return bytes.fromhex(clean[:8] + clean[40:])
+    return bytes.fromhex(clean[32:])
+
+
+def _origin_extract_vg(f: bytes, pp: str) -> tuple[bytes, bytes]:
+    v, g = f[0:16], f[48:64]
+    if pp == "aav":
+        v, g = f[8:24], f[32:48]
+    elif pp == "scw":
+        g, v = f[0:16], f[32:48]
+    elif pp == "scs":
+        v, g = f[0:16], f[32:48]
+    elif pp == "sdq":
+        g, v = f[16:32], f[48:64]
+    elif pp == "sxc":
+        v, g = f[16:32], f[48:64]
+    elif pp in ("q1wq", "w1q"):
+        g, v = f[0:16], f[48:64]
+    return v, g
+
+
+def _origin_derive_64b_key(apk_key: bytes | None, key_bytes: bytes, key_url: str) -> bytes | None:
+    if not apk_key or len(apk_key) != 16 or len(key_bytes) != 64:
+        return None
+    pp = key_url.split("/timestamp/", 1)[1].split("?", 1)[0] if "/timestamp/" in key_url else ""
+    v, g = _origin_extract_vg(key_bytes, pp)
+    s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(g)
+    return AES.new(s1, AES.MODE_ECB).decrypt(v)
+# --- End Origin 64-byte /timestamp/ key resolver ---
+
 class _AdaptiveGate:
     """Bounded concurrency that respects the server. Effective concurrency starts
     at ``start`` and, as each worker finishes, drops by 2 toward ``floor`` whenever
@@ -382,7 +416,7 @@ class OriginClient:
         m = re.search(r'apkId\s*=\s*["\']([0-9a-fA-F]+)["\']', html_doc)
         if not m:
             raise RuntimeError("Unable to verify course access (apkId not found).")
-        key = bytes.fromhex(m.group(1)[32:])
+        key = _origin_apk_key_from_hex(m.group(1))
         with self._auth_lock:
             self._apk_key_cache[cid] = key
         return key
@@ -692,7 +726,7 @@ class OriginClient:
                 return None
 
             with self._auth_lock:
-                self._apk_key_cache[cid] = bytes.fromhex(m.group(1)[32:])
+                self._apk_key_cache[cid] = _origin_apk_key_from_hex(m.group(1))
 
             page_title = self._extract_title_from_html(page)
             if page_title and "access denied" in page_title.lower():
@@ -1318,7 +1352,7 @@ class OriginClient:
                 m_apk = re.search(r'apkId\s*=\s*["\']([0-9a-fA-F]+)["\']', take_html)
                 if m_apk:
                     with self._auth_lock:
-                        self._apk_key_cache[target_cid] = bytes.fromhex(m_apk.group(1)[32:])
+                        self._apk_key_cache[target_cid] = _origin_apk_key_from_hex(m_apk.group(1))
                 if not batch_holder.get("name"):
                     t_guess = self._extract_title_from_html(take_html)
                     if t_guess:
@@ -1779,7 +1813,10 @@ class OriginClient:
                 return key_cache[full_uri]
             f = self.fetch_bytes(full_uri, retries=4, timeout=25)
             raw_key_cache[full_uri] = f
+            _derived_64 = _origin_derive_64b_key(apk_key, f, full_uri)
             cands = self._candidate_keys_from_bytes(apk_key, f, extra_keys)
+            if _derived_64 is not None and _derived_64 not in cands:
+                cands.insert(0, _derived_64)
             # Some Origin batches use a timestamp-tagged wrapped key layout.
             # Add that candidate ahead of generic guesses so segment validation
             # can select the correct key without changing the normal path.
@@ -2018,13 +2055,31 @@ class OriginClient:
         video_workers = max(8, int(DOWNLOAD_WORKERS * 0.75))
         audio_workers = max(4, DOWNLOAD_WORKERS - video_workers)
 
+        print(f"[ORIGIN-DL] Start video={actual_quality} (w={video_workers}) + audio (w={audio_workers}) | {title}", flush=True)
+        _last_v_pct = [-1]
+        _last_a_pct = [-1]
+
+        def _v_prog(done: int, total: int) -> None:
+            if total > 0:
+                pct = int((done * 100) / total)
+                if pct >= _last_v_pct[0] + 20 or done == total:
+                    _last_v_pct[0] = pct
+                    print(f"[ORIGIN-DL] VIDEO {done}/{total} ({pct}%)", flush=True)
+
+        def _a_prog(done: int, total: int) -> None:
+            if total > 0:
+                pct = int((done * 100) / total)
+                if pct >= _last_a_pct[0] + 20 or done == total:
+                    _last_a_pct[0] = pct
+                    print(f"[ORIGIN-DL] AUDIO {done}/{total} ({pct}%)", flush=True)
+
         try:
             with ThreadPoolExecutor(max_workers=2) as stream_pool:
                 v_fut = stream_pool.submit(
-                    self._decrypt_m3u8, apk_key, video_url, v_ts, None, video_workers, cancel_check, saved_key_list
+                    self._decrypt_m3u8, apk_key, video_url, v_ts, _v_prog, video_workers, cancel_check, saved_key_list
                 )
                 a_fut = stream_pool.submit(
-                    self._decrypt_m3u8, apk_key, audio_url, a_ts, None, audio_workers, cancel_check, saved_key_list
+                    self._decrypt_m3u8, apk_key, audio_url, a_ts, _a_prog, audio_workers, cancel_check, saved_key_list
                 )
                 try:
                     has_video = v_fut.result()
@@ -2049,6 +2104,7 @@ class OriginClient:
             last_ff_err = ""
             if has_video and os.path.exists(v_ts) and os.path.getsize(v_ts) > 0:
                 if has_audio and os.path.exists(a_ts) and os.path.getsize(a_ts) > 0:
+                    print(f"[ORIGIN-MERGE] Merging video+audio for {vid}...", flush=True)
                     # 1. Instant stream copy (video + separate audio)
                     merged_ok, last_ff_err = _run_ffmpeg([
                         "ffmpeg", "-y", "-fflags", "+genpts+discardcorrupt",
