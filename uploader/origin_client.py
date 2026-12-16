@@ -1610,6 +1610,37 @@ class OriginClient:
         return False
 
     @staticmethod
+    def _timestamp_wrapped_key_candidate(apk_key: bytes, key_bytes: bytes, key_url: str) -> Optional[bytes]:
+        """Decode the timestamp-tagged Graphy key layout used by some Origin batches."""
+        if len(key_bytes) < 64 or len(apk_key) not in (16, 24, 32):
+            return None
+        marker = "/timestamp/"
+        if marker not in key_url:
+            return None
+        pp = key_url.split(marker, 1)[1].strip("/")
+        v, g = key_bytes[0:16], key_bytes[48:64]
+        if pp == "aav":
+            v, g = key_bytes[8:24], key_bytes[32:48]
+        elif pp == "scw":
+            g, v = key_bytes[0:16], key_bytes[32:48]
+        elif pp == "scs":
+            v, g = key_bytes[0:16], key_bytes[32:48]
+        elif pp == "sdq":
+            g, v = key_bytes[16:32], key_bytes[48:64]
+        elif pp == "sxc":
+            v, g = key_bytes[16:32], key_bytes[48:64]
+        elif pp in ("q1wq", "w1q"):
+            g, v = key_bytes[0:16], key_bytes[48:64]
+        else:
+            return None
+        try:
+            s1 = AES.new(apk_key, AES.MODE_ECB).decrypt(g)
+            candidate = AES.new(s1, AES.MODE_ECB).decrypt(v)
+            return candidate if len(candidate) == 16 else None
+        except Exception:
+            return None
+
+    @staticmethod
     def _candidate_keys_from_bytes(apk_key: bytes, f: bytes, extra_keys: Optional[list] = None) -> list[bytes]:
         cands: list[bytes] = []
         # User-supplied saved plain keys are tried FIRST (used as-is, never unwrapped).
@@ -1742,6 +1773,12 @@ class OriginClient:
             f = self.fetch_bytes(full_uri, retries=4, timeout=25)
             raw_key_cache[full_uri] = f
             cands = self._candidate_keys_from_bytes(apk_key, f, extra_keys)
+            # Some Origin batches use a timestamp-tagged wrapped key layout.
+            # Add that candidate ahead of generic guesses so segment validation
+            # can select the correct key without changing the normal path.
+            timestamp_key = self._timestamp_wrapped_key_candidate(apk_key, f, full_uri)
+            if timestamp_key is not None and timestamp_key not in cands:
+                cands.insert(0, timestamp_key)
             key_cache[full_uri] = cands
             return cands
 
