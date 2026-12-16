@@ -2788,16 +2788,19 @@ async def drm_handler(bot: Client, m: Message):
             f"┃   ┃   ┠📸 Total IMAGE URLs: {img_count}</blockquote>",
         )
         await bot.send_message(channel_id, _summary)
-        if raw_text7 != "/d":
-            if subject_children:
-                _subjects = [(name, kids[0][1], kids) for name, kids in subject_children.items() if kids]
-            else:
-                _subjects = [(name, mid, []) for name, mid in (topic_index or list(subject_first_msg.items()))]
-            if _subjects:
-                try:
-                    await _post_topic_index(bot, channel_id, b_name, _subjects)
-                except Exception as e_idx:
-                    print(f"⚠️ Batch index not sent: {e_idx}")
+        # Always send the batch index after the completion card; this must not
+        # depend on the optional token setting (raw_text7 may be "/d").
+        if subject_children:
+            _subjects = [(name, kids[0][1], kids) for name, kids in subject_children.items() if kids]
+        else:
+            _subjects = [(name, mid, []) for name, mid in (topic_index or list(subject_first_msg.items()))]
+        if _subjects:
+            try:
+                await _post_topic_index(bot, channel_id, b_name, _subjects)
+            except Exception as e_idx:
+                print(f"⚠️ Batch index not sent: {e_idx}")
+        else:
+            print("⚠️ Batch index not sent: no uploaded section messages were captured")
 
         if raw_text7 != "/d":
             _idx_count = len(subject_children) or len(topic_index) or len(subject_first_msg)
