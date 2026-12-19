@@ -770,7 +770,7 @@ async def _run_origin_engine(
                 async with stat_lock:
                     stats["failed"] += 1
                     failed_items.append((sec_name, lec))
-                    fail_reasons.append((title, str(exc)))
+                    fail_reasons.append((title, "🔒 Key nahi mili" if type(exc).__name__ == "UnsupportedStreamError" else str(exc)))
                     if type(exc).__name__ == "UnsupportedStreamError":
                         missing_key_items.append((str(vid), title, sec_name, lec))
                         # Persist so `/addkey <key>` still works after a restart.
@@ -786,8 +786,7 @@ async def _run_origin_engine(
                         # Short, 3-line message: the long "why it failed" wall is gone.
                         await status_msg.edit_text(
                             f"⚠️ {title[:60]}\n"
-                            "🔒 Is lecture ki key locked hai (portal wrapped key).\n"
-                            "👉 /addkey <32-hex-key> bhejo — bot khud retry karega."
+                            "🔒 Is lecture ki key nahi mili, ye lecture skip hua."
                         )
                     else:
                         await status_msg.edit_text(f"❌ {html.escape(title)}\n⚠️ Error: {html.escape(str(exc))[:500]}" + diagnose_failure(exc, origin=True), parse_mode=ParseMode.HTML)
@@ -833,9 +832,8 @@ async def _run_origin_engine(
         )
         more = f"\n…+{len(missing_key_items) - 30} more" if len(missing_key_items) > 30 else ""
         done_text = html.escape(done_text) + (
-            f"\n{html.escape(DIV)}\n🔑 Key missing ({len(missing_key_items)}) — in lectures ki key locked hai:\n"
-            f"{lines}{more}\n"
-            f"👉 Har lecture ka plain key le ke bhejo: <code>/addkey &lt;32hex&gt;</code> — bot khud retry karega."
+            f"\n{html.escape(DIV)}\n🔑 Key missing ({len(missing_key_items)}) — in lectures ki key nahi mili:\n"
+            f"{lines}{more}"
         )
         summary_pm = ParseMode.HTML
     rows: list[list[InlineKeyboardButton]] = []
@@ -1670,35 +1668,6 @@ def register_origin_handlers(bot: Client) -> None:
                 asyncio.create_task(_run_origin_engine(client, user_id, msg.chat.id, up_chat, failed, bname))
             return
 
-        if data.startswith("og_key:"):
-            # User sent `/addkey <32hex>` with several lectures missing a key and
-            # then picked which lecture the key belongs to.
-            try:
-                i = int(data.split(":", 1)[1])
-            except Exception:
-                return
-            key = st.get("pending_key")
-            missing = st.get("pending_missing") or _collect_missing(st, user_id)
-            if not key or i >= len(missing):
-                await _safe_edit(msg, "Key ya lecture ab available nahi. <code>/addkey &lt;32hex&gt;</code> dobara bhejo.")
-                return
-            vid, title, sec_name, lec, bname, up = missing[i]
-            st.pop("pending_key", None)
-            st.pop("pending_missing", None)
-            if not origin_keystore.set_key(vid, key):
-                await _safe_edit(msg, "❌ Key save nahi hui (32 hex chahiye).")
-                return
-            st["missing_keys"] = [x for x in (st.get("missing_keys") or []) if x[0] != vid]
-            try:
-                origin_keystore.pop_missing(user_id, vid)
-            except Exception:
-                pass
-            await _safe_edit(msg, f"✅ Key saved. {(title or vid)[:40]} ko dobara try kar raha hoon...")
-            bname2 = bname or st.get("last_failed_batch") or "Selected Batch"
-            up2 = int(up or st.get("last_failed_upload_chat") or msg.chat.id)
-            asyncio.create_task(_run_origin_engine(client, user_id, msg.chat.id, up2, [(sec_name, lec)], bname2))
-            return
-
         if data == "og_downloads":
             hist = store.get_history(user_id, limit=12)
             txt = f"📥 My Origin Downloads\n{DIV}\n" + ("\n".join(f"{i}. {h['title'][:34]} [{h['quality']}] — {h['status']}" for i, h in enumerate(hist, 1)) if hist else "No downloads yet.")
@@ -1781,89 +1750,6 @@ def register_origin_handlers(bot: Client) -> None:
                 pass
             return
 
-    async def cmd_addkey(client: Client, m: Message) -> None:
-        me = await _get_bot_me(client)
-        if not _is_auth(m.from_user.id, me.username or ""):
-            return
-        parts = (m.text or "").split()
-        user_id = m.from_user.id
-        st = _ustate(user_id)
-
-        # Form 1: /addkey <videoId> <32hex>  (explicit — still works)
-        if len(parts) >= 3:
-            vid, key = parts[1], parts[2]
-            if origin_keystore.set_key(vid, key):
-                await m.reply_text(
-                    f"✅ Key saved for <code>{html.escape(vid.strip().lower())}</code>. Retry chala do.",
-                    parse_mode=ParseMode.HTML,
-                )
-            else:
-                await m.reply_text("❌ Key save nahi hui. 32 hex characters (0-9, a-f) honi chahiye.")
-            return
-
-        # Form 2: /addkey <32hex>  (no video id — apply to the last key-missing
-        # lecture and auto-retry it; if several are missing, ask which one.)
-        if len(parts) == 2:
-            key = parts[1].strip()
-            if not (len(key) == 32 and all(c in "0123456789abcdefABCDEF" for c in key)):
-                await m.reply_text(
-                    "Key 32 hex characters (0-9, a-f) ki honi chahiye.\n"
-                    "Ya video id ke saath: <code>/addkey &lt;videoId&gt; &lt;32hex&gt;</code>",
-                    parse_mode=ParseMode.HTML,
-                )
-                return
-            missing = _collect_missing(st, user_id)
-            if not missing:
-                await m.reply_text(
-                    "Koi recent key-missing lecture nahi mila.\n"
-                    "Pehle wo lecture ek baar chalao, fail hote hi <code>/addkey &lt;key&gt;</code> bhejo.",
-                    parse_mode=ParseMode.HTML,
-                )
-                return
-            if len(missing) == 1:
-                vid, title, sec_name, lec, bname, up = missing[0]
-                await _apply_key_and_retry(client, m, user_id, st, key, vid, title, sec_name, lec, bname, up)
-                return
-            # Several missing: remember the key, let the user pick the lecture.
-            st["pending_key"] = key
-            st["pending_missing"] = missing
-            rows = [
-                [InlineKeyboardButton(f"{(t or vid)[:34]}", callback_data=f"og_key:{i}")]
-                for i, (vid, t, s, l, b, u) in enumerate(missing)
-            ]
-            await m.reply_text(
-                f"Kis lecture ki key hai? ({len(missing)} missing)\n"
-                "Key yaad rakh li — lecture choose karo, bot usi ko retry karega:",
-                reply_markup=InlineKeyboardMarkup(rows),
-            )
-            return
-
-        # No args.
-        await m.reply_text(
-            "Usage:\n"
-            "• <code>/addkey &lt;32hex&gt;</code> — last key-missing lecture pe lagao, bot khud retry karega\n"
-            "• <code>/addkey &lt;videoId&gt; &lt;32hex&gt;</code> — kisi bhi video pe",
-            parse_mode=ParseMode.HTML,
-        )
-
-    async def _apply_key_and_retry(client, m, user_id, st, key, vid, title, sec_name, lec, batch_name="", up_chat=0):
-        if not origin_keystore.set_key(vid, key):
-            await m.reply_text("❌ Key save nahi hui. 32 hex characters honi chahiye.")
-            return
-        st["missing_keys"] = [x for x in (st.get("missing_keys") or []) if x[0] != vid]
-        st.pop("pending_key", None)
-        try:
-            origin_keystore.pop_missing(user_id, vid)
-        except Exception:
-            pass
-        await m.reply_text(
-            f"✅ Key saved. <b>{html.escape((title or vid)[:40])}</b> ko dobara try kar raha hoon...",
-            parse_mode=ParseMode.HTML,
-        )
-        bname = batch_name or st.get("last_failed_batch") or "Selected Batch"
-        up = int(up_chat or st.get("last_failed_upload_chat") or m.chat.id)
-        asyncio.create_task(_run_origin_engine(client, user_id, m.chat.id, up, [(sec_name, lec)], bname))
-
     async def cmd_delkey(client: Client, m: Message) -> None:
         me = await _get_bot_me(client)
         if not _is_auth(m.from_user.id, me.username or ""):
@@ -1886,8 +1772,7 @@ def register_origin_handlers(bot: Client) -> None:
         if n == 0:
             await m.reply_text(
                 "Abhi koi saved key nahi hai.\n\n"
-                "Add karo: <code>/addkey &lt;videoId&gt; &lt;32-hex-key&gt;</code>\n"
-                "Ya ek file me saari keys bhejo: <code>/importkeys</code> (lines: <code>videoId:hexkey</code>).",
+                "Ek file me saari keys bhejo: <code>/importkeys</code> (lines: <code>videoId:hexkey</code>).",
                 parse_mode=ParseMode.HTML,
             )
             return
@@ -1938,7 +1823,6 @@ def register_origin_handlers(bot: Client) -> None:
     bot.add_handler(MessageHandler(cmd_origin, filters.command(["origin", "ologin"])))
     bot.add_handler(MessageHandler(cmd_odebug, filters.command("odebug")))
     bot.add_handler(MessageHandler(cmd_oauto, filters.command("oauto")))
-    bot.add_handler(MessageHandler(cmd_addkey, filters.command("addkey")))
     bot.add_handler(MessageHandler(cmd_delkey, filters.command("delkey")))
     bot.add_handler(MessageHandler(cmd_keys, filters.command("keys")))
     bot.add_handler(MessageHandler(cmd_importkeys, filters.command("importkeys")))
