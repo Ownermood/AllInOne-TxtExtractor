@@ -33,3 +33,7 @@ temp_zip_*/
 *.pdf
 *.jpg
 !img/*.jpg
+
+origin_keys.json
+origin_missing_keys.json
+origin_sessions.db*

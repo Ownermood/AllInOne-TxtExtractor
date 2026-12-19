@@ -242,7 +242,7 @@ class OriginClient:
 
             if requests is not None:
                 sess = requests.Session()
-                adapter = HTTPAdapter(pool_connections=128, pool_maxsize=128, max_retries=0)
+                adapter = HTTPAdapter(pool_connections=256, pool_maxsize=256, max_retries=0)
                 sess.mount("https://", adapter)
                 sess.mount("http://", adapter)
                 sess.headers.update({"User-Agent": ua, "Referer": referer})
